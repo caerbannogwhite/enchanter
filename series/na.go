@@ -519,7 +519,7 @@ func (s NAs) Copy() Series {
 func (s NAs) Filter(mask any) Series {
 	switch mask := mask.(type) {
 	case Bools:
-		return s.filterBool(mask)
+		return s.filterBoolSlice(mask.selection())
 	case []bool:
 		return s.filterBoolSlice(mask)
 	case []int:
@@ -527,18 +527,6 @@ func (s NAs) Filter(mask any) Series {
 	default:
 		return Errors{fmt.Sprintf("NAs.Filter: invalid type %T", mask)}
 	}
-}
-
-func (s NAs) filterBool(mask Bools) Series {
-	elementCount := 0
-	for _, v := range mask.data {
-		if v {
-			elementCount++
-		}
-	}
-
-	s.size = elementCount
-	return s
 }
 
 func (s NAs) filterBoolSlice(mask []bool) Series {

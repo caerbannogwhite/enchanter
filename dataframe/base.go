@@ -431,6 +431,10 @@ func (df DataFrame) SelectAt(indices ...int) DataFrame {
 	return selected
 }
 
+// Filter returns a new frame with the rows where the mask is true. The mask is
+// a bool series or a []bool with one element for each row. A row where the mask
+// is null is dropped: df.Filter(df.Col("age").Lt(18)) leaves out the rows
+// without an age.
 func (df DataFrame) Filter(mask any) DataFrame {
 	if df.err != nil {
 		return df
@@ -452,6 +456,11 @@ func (df DataFrame) Filter(mask any) DataFrame {
 	if maskSeries.Len() != df.NRows() {
 		df.err = fmt.Errorf("DataFrame.Filter: mask length (%d) does not match dataframe length (%d)", maskSeries.Len(), df.NRows())
 		return df
+	}
+
+	// Every column would replace the nulls of the mask, so do it once here.
+	if maskSeries.HasNull() {
+		maskSeries = maskSeries.Coalesce(false).(series.Bools)
 	}
 
 	seriesList := make([]series.Series, 0)

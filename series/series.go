@@ -88,8 +88,10 @@ type Series interface {
 
 	// Series operations.
 
-	// Filter out the elements by the given mask.
-	// Mask can be a bool series, a slice of bools or a slice of ints.
+	// Filter returns the elements selected by the mask. The mask is a bool
+	// series or a slice of bools with one element for each element of the
+	// series, or a slice of ints with the positions to take. A null in a
+	// bool series drops the element.
 	Filter(mask any) Series
 
 	// Apply the given function to each element of the series.

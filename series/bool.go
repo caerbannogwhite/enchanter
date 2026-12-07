@@ -207,6 +207,19 @@ func (s Bools) Cast(t meta.BaseType) Series {
 	}
 }
 
+// selection returns the elements a filter keeps: the ones that are true and
+// not null. The value stored under a null means nothing.
+func (s Bools) selection() []bool {
+	if !s.HasNull() {
+		return s.data
+	}
+	keep := make([]bool, len(s.data))
+	for i, v := range s.data {
+		keep[i] = v && !s.IsNull(i)
+	}
+	return keep
+}
+
 ////////////////////////			GROUPING OPERATIONS
 
 // A SeriesBoolPartition is a partition of a Bools.

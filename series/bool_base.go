@@ -296,10 +296,11 @@ func (s Bools) UnGroup() Series {
 
 // Filters out the elements by the given mask.
 // Mask can be Bools, Ints, bool slice or a int slice.
+// A null in a Bools mask drops the element.
 func (s Bools) Filter(mask any) Series {
 	switch mask := mask.(type) {
 	case Bools:
-		return s.filterBoolSlice(mask.data)
+		return s.filterBoolSlice(mask.selection())
 	case Ints:
 		return s.filterIntSlice(mask.data, true)
 	case []bool:
