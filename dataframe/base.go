@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -1104,12 +1105,13 @@ func (df DataFrame) Table(params PPrintParams) string {
 	buffer += "┤\n"
 
 	// data
+	var rows strings.Builder
 	addRow := func(i int) {
-		buffer += params.indent + "│"
+		rows.WriteString(params.indent + "│")
 		for j, s := range df.series[:nColsOut] {
-			buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], cell(s, i), s.IsNull(i))) + "│"
+			rows.WriteString(" " + formatters[j].Format(widths[j], cell(s, i), s.IsNull(i)) + " │")
 		}
-		buffer += "\n"
+		rows.WriteString("\n")
 	}
 	for i := 0; i < nRowsOut; i++ {
 		addRow(i)
@@ -1117,17 +1119,18 @@ func (df DataFrame) Table(params PPrintParams) string {
 
 	if nRowsOut < tailStart {
 		// separator (rows left out)
-		buffer += params.indent + "┊"
+		rows.WriteString(params.indent + "┊")
 		for j := range df.series[:nColsOut] {
-			buffer += utils.Center("⋮", widths[j]+2) + "┊"
+			rows.WriteString(utils.Center("⋮", widths[j]+2) + "┊")
 		}
-		buffer += "\n"
+		rows.WriteString("\n")
 
 		// tail
 		for i := tailStart; i < df.NRows(); i++ {
 			addRow(i)
 		}
 	}
+	buffer += rows.String()
 
 	// end
 	buffer += params.indent + "╰"

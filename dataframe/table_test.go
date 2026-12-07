@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -165,6 +166,29 @@ func TestDataFrame_Table_Rows(t *testing.T) {
 			if got := tableCells(out)[2:]; !reflect.DeepEqual(got, want) { // after the names and the types
 				t.Fatalf("%d rows, SetNRows(%d), SetTailLen(%d):\nexpected %v\ngot      %v", n, c.nrows, c.tailLen, want, got)
 			}
+		}
+	}
+}
+
+// Every cell copied the table before it. A table with 20,000 rows took 7 seconds.
+func TestDataFrame_Table_ManyRows(t *testing.T) {
+	ctx := enchanter.NewContext()
+	values := make([]int, 5000)
+	for i := range values {
+		values[i] = i
+	}
+	df := NewDataFrame(ctx).AddSeries("v", series.NewSeriesInt(values, nil, true, ctx))
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	table := df.Table(NewPPrintParams().SetNRows(len(values)))
+	runtime.ReadMemStats(&after)
+	if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 10 {
+		t.Errorf("a table of %d bytes: expected at most 10 MB, got %d", len(table), mb)
+	}
+	for i, cells := range tableCells(table)[2:] {
+		if len(cells) != 1 || cells[0] != fmt.Sprint(i) {
+			t.Fatalf("row %d: got %v", i, cells)
 		}
 	}
 }
