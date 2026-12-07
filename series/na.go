@@ -93,8 +93,12 @@ func (s NAs) NullMask() []bool {
 	return nullMask
 }
 
-// Sets the null mask of the series.
+// SetNullMask has no effect, because the series cannot hold a value. A mask that is longer
+// than the series is an error.
 func (s NAs) SetNullMask(mask []bool) Series {
+	if len(mask) > s.size {
+		return Errors{fmt.Sprintf("NAs.SetNullMask: the mask has %d elements, the series has %d", len(mask), s.size)}
+	}
 	return s
 }
 
@@ -469,6 +473,7 @@ func (s NAs) Coalesce(other any) Series {
 	if e, ok := otherSeries.(Errors); ok {
 		return e
 	}
+	otherSeries = otherSeries.UnGroup()
 
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}

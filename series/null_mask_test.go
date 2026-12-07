@@ -160,4 +160,11 @@ func Test_SetNullMask_TooLong(t *testing.T) {
 			}
 		}
 	}
+
+	if got := NewSeriesNA(3, ctx).SetNullMask(make([]bool, 4)); got.Err() == nil {
+		t.Errorf("NAs: expected an error for a mask of 4 elements, got %v", got.DataAsString())
+	}
+	if got := NewSeriesNA(3, ctx).SetNullMask(make([]bool, 3)); got.Err() != nil || got.NullCount() != 3 {
+		t.Errorf("NAs: expected 3 nulls after a mask of 3 elements, got %v", got)
+	}
 }
