@@ -474,22 +474,6 @@ func Test_SeriesTime_Ne(t *testing.T) {
 	}
 }
 
-func Test_SeriesTime_Lt(t *testing.T) {
-	// TODO: implement
-}
-
-func Test_SeriesTime_Le(t *testing.T) {
-	// TODO: implement
-}
-
-func Test_SeriesTime_Gt(t *testing.T) {
-	// TODO: implement
-}
-
-func Test_SeriesTime_Ge(t *testing.T) {
-	// TODO: implement
-}
-
 // A copy prints like its source.
 func Test_SeriesTime_CopyKeepsTheFormat(t *testing.T) {
 	s := NewSeriesTime([]time.Time{time.Date(2020, 3, 1, 0, 0, 0, 0, time.UTC)}, nil, true, ctx).

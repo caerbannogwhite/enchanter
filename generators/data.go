@@ -2027,7 +2027,7 @@ func GenerateOperationsData() map[string]SeriesFile {
 							SeriesName: "Times",
 							SeriesType: meta.TimeType,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = %s.data[%s].Compare(%s.data[%s]) >= 1", res, resIndex, op1, op1Index, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = %s.data[%s].Compare(%s.data[%s]) >= 0", res, resIndex, op1, op1Index, op2, op2Index)}
 							},
 						},
 					},

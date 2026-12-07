@@ -563,14 +563,14 @@ func (s Times) Ge(other any) Series {
 			resultSize := o.Len()
 			result := make([]bool, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
-			result[0] = s.data[0].Compare(o.data[0]) >= 1
+			result[0] = s.data[0].Compare(o.data[0]) >= 0
 			return Bools{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]bool, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = s.data[0].Compare(o.data[i]) >= 1
+				result[i] = s.data[0].Compare(o.data[i]) >= 0
 			}
 			return Bools{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case o.Len() == 1:
@@ -578,7 +578,7 @@ func (s Times) Ge(other any) Series {
 			result := make([]bool, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, true, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = s.data[i].Compare(o.data[0]) >= 1
+				result[i] = s.data[i].Compare(o.data[0]) >= 0
 			}
 			return Bools{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == o.Len():
@@ -586,7 +586,7 @@ func (s Times) Ge(other any) Series {
 			result := make([]bool, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = s.data[i].Compare(o.data[i]) >= 1
+				result[i] = s.data[i].Compare(o.data[i]) >= 0
 			}
 			return Bools{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		}
