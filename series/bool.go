@@ -2,6 +2,7 @@ package series
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -77,7 +78,7 @@ func (s Bools) Set(i int, v any) Series {
 
 // Return the underlying data as a slice of bools.
 func (s Bools) Bools() []bool {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 // Return the underlying data as a slice of NullableBool.

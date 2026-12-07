@@ -3,6 +3,7 @@ package series
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 	"unsafe"
@@ -141,7 +142,7 @@ func (s Float64s) Set(i int, v any) Series {
 
 // Return the underlying data as a slice of float64.
 func (s Float64s) Float64s() []float64 {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 // Return the underlying data as a slice of NullableFloat64.

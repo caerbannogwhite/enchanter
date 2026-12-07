@@ -3,6 +3,7 @@ package series
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -79,10 +80,10 @@ func (s Strings) Set(i int, v any) Series {
 
 // Return the underlying data as a slice of string.
 // Interned returns the backing slice of interned string pointers as a
-// view. Null elements hold the interned NA text. Callers must not
+// view. The text of a null element has no meaning. Callers must not
 // modify it.
 func (s Strings) Interned() []*string {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 func (s Strings) Strings() []string {

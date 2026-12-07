@@ -287,3 +287,44 @@ func Test_Methods_ManyGoroutines(t *testing.T) {
 		})
 	}
 }
+
+// The slices a series returns have no room behind their last element. A caller
+// who appends to one gets a copy. With room behind it, the new element would
+// overwrite the one of another series that was extended from the same source.
+func Test_Slices_HaveNoRoomBehindThem(t *testing.T) {
+	for name, kind := range appendKinds() {
+		typ := reflect.TypeOf(kind.empty())
+		slices := 0
+		for m := 0; m < typ.NumMethod(); m++ {
+			if typ.Method(m).Type.NumIn() != 1 || typ.Method(m).Type.NumOut() != 1 {
+				continue // it has arguments, next to the series itself
+			}
+			for n := 1; n <= 20; n++ {
+				base := kind.empty()
+				for i := 0; i < n; i++ {
+					base = base.Append(kind.nullable(i, i%3 == 0))
+				}
+				grown := base.Append(kind.nullable(7, true))
+				before := contents(grown)
+
+				slice := reflect.ValueOf(base).Method(m).Call(nil)[0]
+				if slice.Kind() == reflect.Interface {
+					slice = slice.Elem() // Data returns an any
+				}
+				if slice.Kind() != reflect.Slice {
+					break
+				}
+				slices++
+				reflect.Append(slice, slice.Index(0))
+				if after := contents(grown); after != before {
+					t.Errorf("%s.%s, %d elements: appending to the slice changed another series\nbefore %s\nafter  %s",
+						name, typ.Method(m).Name, n, before, after)
+					break
+				}
+			}
+		}
+		if slices == 0 {
+			t.Errorf("%s: found no method that returns a slice", name)
+		}
+	}
+}

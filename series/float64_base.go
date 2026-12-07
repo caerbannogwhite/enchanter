@@ -86,7 +86,7 @@ func (s Float64s) IsNull(i int) bool {
 // The bits behind the last element have no meaning. Callers must not
 // modify the mask.
 func (s Float64s) PackedNullMask() []uint8 {
-	return s.nullMask
+	return slices.Clip(s.nullMask)
 }
 
 func (s Float64s) NullMask() []bool {
@@ -272,7 +272,7 @@ func (s Float64s) TakeIndices(indices []int) Series {
 
 // Return the elements of the series as a slice.
 func (s Float64s) Data() any {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 // Copy the series.
@@ -289,7 +289,7 @@ func (s Float64s) Copy() Series {
 }
 
 func (s Float64s) GetData() []float64 {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 // Ungroup the series.

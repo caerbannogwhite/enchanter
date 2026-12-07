@@ -101,6 +101,7 @@ type Series interface {
 	// Data returns the series values as a slice: the backing storage (a
 	// view, not a copy) for every type except Strings, which builds a
 	// fresh []string. What it holds at a null position has no meaning.
+	// Appending to the slice makes a copy of it.
 	Data() any
 	// Return the nullable data of the series.
 	DataAsNullable() any

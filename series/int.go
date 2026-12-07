@@ -2,6 +2,7 @@ package series
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -100,7 +101,7 @@ func (s Ints) Set(i int, v any) Series {
 
 // Return the underlying data as a slice of int.
 func (s Ints) Ints() []int {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 // Return the underlying data as a slice of NullableInt.
