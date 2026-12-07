@@ -156,6 +156,8 @@ func (s NAs) Append(v any) Series {
 	case NAs:
 		s.size += v.size
 		return s
+	case Errors:
+		return v
 	case enchanter.NullableString:
 		return s.Append([]enchanter.NullableString{v})
 	case []enchanter.NullableString:
@@ -327,6 +329,8 @@ func (s NAs) Filter(mask any) Series {
 		return s.filterBoolSlice(mask)
 	case []int:
 		return s.filterIntSlice(mask, true)
+	case Errors:
+		return mask
 	default:
 		return Errors{fmt.Sprintf("NAs.Filter: invalid type %T", mask)}
 	}

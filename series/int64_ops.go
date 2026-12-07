@@ -22,6 +22,9 @@ func (s Int64s) And(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -39,6 +42,9 @@ func (s Int64s) Or(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -55,6 +61,9 @@ func (s Int64s) Mul(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -232,6 +241,9 @@ func (s Int64s) Div(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -418,6 +430,9 @@ func (s Int64s) Mod(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -603,6 +618,9 @@ func (s Int64s) Exp(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -787,6 +805,9 @@ func (s Int64s) Add(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -1007,6 +1028,9 @@ func (s Int64s) Sub(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -1192,6 +1216,9 @@ func (s Int64s) Eq(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -1327,6 +1354,9 @@ func (s Int64s) Ne(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -1461,6 +1491,9 @@ func (s Int64s) Gt(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -1647,6 +1680,9 @@ func (s Int64s) Ge(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -1832,6 +1868,9 @@ func (s Int64s) Lt(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -2016,6 +2055,9 @@ func (s Int64s) Le(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -2206,6 +2248,9 @@ func (s Int64s) Coalesce(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}

@@ -209,6 +209,9 @@ func (s Int64s) Append(v any) Series {
 		}
 		return s.extend(v.data, true, v.nullMask)
 
+	case Errors:
+		return v
+
 	default:
 		return Errors{fmt.Sprintf("Int64s.Append: invalid type %T", v)}
 	}
@@ -318,6 +321,8 @@ func (s Int64s) Filter(mask any) Series {
 		return s.filterBoolSlice(mask)
 	case []int:
 		return s.filterIntSlice(mask, true)
+	case Errors:
+		return mask
 	default:
 		return Errors{fmt.Sprintf("Int64s.Filter: invalid type %T", mask)}
 	}

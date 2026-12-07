@@ -219,6 +219,9 @@ func (s Strings) Append(v any) Series {
 		}
 		return s.extend(v.data, true, v.nullMask)
 
+	case Errors:
+		return v
+
 	default:
 		return Errors{fmt.Sprintf("Strings.Append: invalid type %T", v)}
 	}
@@ -332,6 +335,8 @@ func (s Strings) Filter(mask any) Series {
 		return s.filterBoolSlice(mask)
 	case []int:
 		return s.filterIntSlice(mask, true)
+	case Errors:
+		return mask
 	default:
 		return Errors{fmt.Sprintf("Strings.Filter: invalid type %T", mask)}
 	}

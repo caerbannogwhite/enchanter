@@ -373,6 +373,19 @@ func generateSwitchType(
 		},
 	}
 
+	// Generate the check for an error, which has no context
+	errorCheck := &ast.IfStmt{
+		Init: &ast.AssignStmt{
+			Lhs: []ast.Expr{ast.NewIdent("err, ok")},
+			Tok: token.DEFINE,
+			Rhs: []ast.Expr{ast.NewIdent("otherSeries.(Errors)")},
+		},
+		Cond: &ast.Ident{Name: "ok"},
+		Body: &ast.BlockStmt{
+			List: []ast.Stmt{&ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("err")}}},
+		},
+	}
+
 	// Generate the context check
 	contextCheck := &ast.IfStmt{
 		Cond: &ast.BinaryExpr{
@@ -426,7 +439,7 @@ func generateSwitchType(
 		Body: []ast.Stmt{defaultReturn},
 	})
 
-	return []ast.Stmt{otherSeriesDefiniton, typeCheck, contextCheck, bigSwitch}
+	return []ast.Stmt{otherSeriesDefiniton, typeCheck, errorCheck, contextCheck, bigSwitch}
 }
 
 func computeResSeriesType(opCode meta.OPCODE, op1, op2 meta.BaseType) string {
