@@ -7,7 +7,9 @@ package series
 import (
 	"fmt"
 	"slices"
+	{{- if or (eq .SeriesName "Times") (eq .SeriesName "Durations")}}
 	"time"
+	{{- end}}
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
@@ -468,284 +470,21 @@ func (s {{.SeriesName}}) filterIntSlice(indexes []int, check bool) Series {
 `
 
 var TEMPLATE_MAPS = `
-// Apply the given function to each element of the series.
+// Map returns the results of the function for each element of the series.
 func (s {{.SeriesName}}) Map(f enchanter.MapFunc) Series {
-	if len(s.data) == 0 {
-		return s
-	}
-
-	v := f(s.Get(0))
-	switch v.(type) {
-	case bool:
-		data := make([]bool, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(bool)
-		}
-
-		return Bools{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   copyMask(s.nullMask),
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case int:
-		data := make([]int, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(int)
-		}
-
-		return Ints{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   copyMask(s.nullMask),
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case int64:
-		data := make([]int64, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(int64)
-		}
-
-		return Int64s{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   copyMask(s.nullMask),
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case float64:
-		data := make([]float64, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(float64)
-		}
-
-		return Float64s{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   copyMask(s.nullMask),
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case string:
-		data := make([]*string, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = s.ctx.StringPool.Put(f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(string))
-		}
-
-		return Strings{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   copyMask(s.nullMask),
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case time.Time:
-		data := make([]time.Time, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(time.Time)
-		}
-
-		return Times{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   copyMask(s.nullMask),
-			partition:  nil,
-			ctx:        s.ctx,
-			{{- if eq .SeriesName "Times"}}
-			timeFormat: s.timeFormat,
-			{{- end}}
-		}
-
-	case time.Duration:
-		data := make([]time.Duration, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f(s.data[i]).(time.Duration)
-		}
-
-		return Durations{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   copyMask(s.nullMask),
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	default:
-		return Errors{fmt.Sprintf("{{.SeriesName}}.Map: Unsupported type %T", v)}
-	}
+	return mapSeries("{{.SeriesName}}.Map", s, {{if eq .SeriesName "Times"}}s.timeFormat{{else}}""{{end}}, func(i int) (any, bool) {
+		return f({{if .IsGoTypePtr}}*{{end}}s.data[i]), s.IsNull(i)
+	})
 }
 
-// Apply the given function to each element of the series.
+// MapNull returns the results of the function for each element of the series. The function
+// also gets and returns if the element is null.
 func (s {{.SeriesName}}) MapNull(f enchanter.MapFuncNull) Series {
-	if len(s.data) == 0 {
-		return s
-	}
-
-	if !s.isNullable {
+	if len(s.data) > 0 && !s.isNullable {
 		return Errors{"{{.SeriesName}}.MapNull: series is not nullable"}
 	}
-
-	v, isNull := f(s.Get(0), s.IsNull(0))
-	switch v.(type) {
-	case bool:
-		data := make([]bool, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = v.(bool)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Bools{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case int:
-		data := make([]int, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = v.(int)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Ints{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case int64:
-		data := make([]int64, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = v.(int64)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Int64s{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case float64:
-		data := make([]float64, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = v.(float64)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Float64s{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case string:
-		data := make([]*string, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = s.ctx.StringPool.Put(v.(string))
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Strings{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case time.Time:
-		data := make([]time.Time, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = v.(time.Time)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Times{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-			{{- if eq .SeriesName "Times"}}
-			timeFormat: s.timeFormat,
-			{{- end}}
-		}
-
-	case time.Duration:
-		data := make([]time.Duration, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f(s.data[i], s.IsNull(i))
-			data[i] = v.(time.Duration)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Durations{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	default:
-		return Errors{fmt.Sprintf("{{.SeriesName}}.MapNull: Unsupported type %T", v)}
-	}
+	return mapSeries("{{.SeriesName}}.MapNull", s, {{if eq .SeriesName "Times"}}s.timeFormat{{else}}""{{end}}, func(i int) (any, bool) {
+		return f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
+	})
 }
 `
