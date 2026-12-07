@@ -107,6 +107,10 @@ func (s Float64s) SetNullMask(mask []bool) Series {
 		return Errors{"Float64s.SetNullMask: cannot set values on a grouped series"}
 	}
 
+	if len(mask) > len(s.data) {
+		return Errors{fmt.Sprintf("Float64s.SetNullMask: the mask has %d elements, the series has %d", len(mask), len(s.data))}
+	}
+
 	// Nulls have a place in the sort order, and they may have moved.
 	s.sorted = enchanter.SORTED_NONE
 

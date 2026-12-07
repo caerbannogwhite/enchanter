@@ -141,3 +141,23 @@ func Test_Null_TextIsTheNAText(t *testing.T) {
 		}
 	}
 }
+
+// A mask with more elements than the series is an error. It used to be a crash,
+// or it changed the nulls of a series that was made with Append: the two series
+// can share a byte of the mask.
+func Test_SetNullMask_TooLong(t *testing.T) {
+	for name, kind := range appendKinds() {
+		for _, nulls := range [][]bool{nil, {false, false, false}} {
+			s := kind.series([]int{1, 2, 3}, nulls)
+			longer := s.Append(kind.value(4))
+			for _, mask := range [][]bool{{true, true, true, true}, make([]bool, 9)} {
+				if got := s.SetNullMask(mask); got.Err() == nil {
+					t.Errorf("%s: expected an error for a mask of %d elements, got %v", name, len(mask), got.DataAsString())
+				}
+			}
+			if s.HasNull() || longer.HasNull() {
+				t.Errorf("%s: a mask that is too long changed the nulls: %v, %v", name, s.NullMask(), longer.NullMask())
+			}
+		}
+	}
+}

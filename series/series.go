@@ -67,7 +67,8 @@ type Series interface {
 	// series: this is not a cheap getter.
 	NullMask() []bool
 	// SetNullMask sets which elements are null, in place when the series is
-	// nullable.
+	// nullable. Elements behind the end of the mask stay as they are. A mask
+	// that is longer than the series is an error.
 	SetNullMask(mask []bool) Series
 	// Make the series nullable.
 	MakeNullable() Series
