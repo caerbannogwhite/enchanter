@@ -9,6 +9,7 @@ import (
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
 	"github.com/caerbannogwhite/enchanter/series"
+	"github.com/caerbannogwhite/enchanter/utils"
 )
 
 type FileFormat string
@@ -172,7 +173,7 @@ func (iod *IoData) checkTexts(valid func(text string) bool, problem string) erro
 	for j, s := range iod.Series {
 		name := iod.nameAt(j)
 		if !valid(name) {
-			return fmt.Errorf("the column name %q %s", name, problem)
+			return fmt.Errorf("the column name %q %s", utils.Truncate(name, 60), problem)
 		}
 		texts, ok := s.(series.Strings)
 		if !ok {
@@ -180,7 +181,7 @@ func (iod *IoData) checkTexts(valid func(text string) bool, problem string) erro
 		}
 		for i, text := range texts.Interned() {
 			if text != nil && !valid(*text) && !texts.IsNull(i) { // nil can be under a null
-				return fmt.Errorf("column '%s', row %d: the text %q %s", name, i, *text, problem)
+				return fmt.Errorf("column '%s', row %d: the text %q %s", name, i, utils.Truncate(*text, 60), problem)
 			}
 		}
 	}

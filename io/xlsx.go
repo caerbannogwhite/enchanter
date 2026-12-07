@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
@@ -313,7 +314,9 @@ func readXlsx(
 //
 // Write returns an error for data that the file cannot hold: infinity, years after
 // 9999, text that is not valid UTF-8, and text with a control character other than a
-// tab or a line break.
+// tab or a line break. It also returns an error when Excel could not read all data. A
+// sheet has 1048576 rows, with the header, and 16384 columns. A cell has 32767
+// characters.
 type XlsxWriter struct {
 	path   string
 	sheet  string
@@ -377,7 +380,16 @@ func (w *XlsxWriter) Write() error {
 }
 
 func writeXlsx(ioData *IoData, writer io.Writer, sheetName string, naText string) error {
+	if rows := ioData.NRows() + 1; rows > xlsxMaxRows {
+		return fmt.Errorf("there are %d rows with the header, and a sheet can have %d", rows, xlsxMaxRows)
+	}
+	if columns := len(ioData.Series); columns > xlsxMaxColumns {
+		return fmt.Errorf("there are %d columns, and a sheet can have %d", columns, xlsxMaxColumns)
+	}
 	if err := ioData.checkUtf8(); err != nil {
+		return err
+	}
+	if err := ioData.checkTexts(fitsInXlsxCell, fmt.Sprintf("has more than %d characters, which is the limit of a cell", xlsxMaxCharacters)); err != nil {
 		return err
 	}
 	if err := ioData.checkTexts(isXmlText, "has a character that an XLSX file cannot hold"); err != nil {
@@ -419,6 +431,26 @@ func writeXlsx(ioData *IoData, writer io.Writer, sheetName string, naText string
 	}
 
 	return file.Write(writer)
+}
+
+// The limits of Excel.
+const (
+	xlsxMaxRows       = 1 << 20
+	xlsxMaxColumns    = 1 << 14
+	xlsxMaxCharacters = 1<<15 - 1
+)
+
+// fitsInXlsxCell reports whether the text is short enough for a cell. Excel uses UTF-16,
+// where some characters count twice.
+func fitsInXlsxCell(text string) bool {
+	if len(text) <= xlsxMaxCharacters {
+		return true
+	}
+	count := 0
+	for _, r := range text {
+		count += max(1, utf16.RuneLen(r))
+	}
+	return count <= xlsxMaxCharacters
 }
 
 // isXmlText reports whether XML has all characters of the text. Most control

@@ -491,3 +491,36 @@ func Test_IoXlsx_WriteAndRead(t *testing.T) {
 		}
 	}
 }
+
+// A sheet of Excel has 1048576 rows, with the header, and 16384 columns. A cell has 32767
+// characters. With more data there was a file that Excel cannot read as a whole.
+func Test_IoXlsx_WriteTheLargestSheet(t *testing.T) {
+	const rows, columns = 1<<20 - 1, 1 << 14
+	for _, c := range []struct {
+		rows, columns int
+		fits          bool
+	}{{rows, 1, true}, {rows + 1, 1, false}, {1, columns, true}, {1, columns + 1, false}} {
+		if c.fits && c.rows == rows && testing.Short() {
+			continue // this takes seconds
+		}
+		iod := NewIoData(ctx)
+		for j := 0; j < c.columns; j++ {
+			iod.AddSeries(series.NewSeriesNA(c.rows, ctx), SeriesMeta{Name: "x"})
+		}
+		path := filepath.Join(t.TempDir(), "large.xlsx")
+		err := iod.ToXlsx().SetPath(path).Write()
+		if (err == nil) != c.fits {
+			t.Errorf("%d rows and %d columns: expected that it fits: %v, got %v", c.rows, c.columns, c.fits, err)
+		}
+		if _, err := os.Stat(path); (err == nil) != c.fits {
+			t.Errorf("%d rows and %d columns: expected a file: %v, got %v", c.rows, c.columns, c.fits, err)
+		}
+	}
+
+	for _, text := range []string{strings.Repeat("é", 32767), strings.Repeat("😀", 16383)} {
+		path := writtenXlsx(t, series.NewSeriesString([]string{text}, nil, false, ctx))
+		if iod := FromXlsx(ctx).SetPath(path).SetSheet("s").Read(); iod.Error != nil || iod.NRows() != 1 || iod.At(0).Get(0) != text {
+			t.Errorf("a text with %d bytes: got another text, %v", len(text), iod.Error)
+		}
+	}
+}

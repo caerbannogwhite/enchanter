@@ -378,6 +378,10 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 		{"xlsx", "a year with five digits in UTC", "bad", one(after), []string{"'bad'", "row 1", "10000"}},
 		{"xlsx", "infinity", "bad", series.NewSeriesFloat64([]float64{1, 2, math.Inf(1)}, nil, false, ctx), []string{"'bad'", "row 2"}},
 
+		{"xlsx", "a long text", "bad", text("a", strings.Repeat("x", 32768), "c"), []string{"'bad'", "row 1", "32767"}},
+		{"xlsx", "a long text with characters that count twice", "bad", text("a", strings.Repeat("😀", 16384), "c"), []string{"'bad'", "row 1", "32767"}},
+		{"xlsx", "a long name", strings.Repeat("é", 32768), good, []string{"éé", "32767"}},
+
 		{"xpt", "a name that only has one more space", "good ", good, []string{"'good'", "'good '"}},
 
 		{"arrow", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
@@ -397,6 +401,8 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 			err := pathWriters[c.format](iod, path)
 			if err == nil {
 				t.Error("expected an error")
+			} else if len(err.Error()) > 1000 {
+				t.Errorf("the error has %d bytes", len(err.Error()))
 			}
 			for _, part := range c.want {
 				if err != nil && !strings.Contains(err.Error(), part) {
