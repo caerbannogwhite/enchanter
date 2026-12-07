@@ -3,13 +3,17 @@ package io
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -152,6 +156,11 @@ func Test_IoXlsx_ReadSizeOfTheTable(t *testing.T) {
 			row1 + row2 + `<row r="3"><c r="A3" t="str"><f>IF(A2=1,"",A2)</f><v></v></c></row>`, -1,
 			[]string{"a", "b"}, [][]any{a, b},
 		},
+		"empty texts": {
+			`<row r="1">` + header + `<c r="C1" t="s"><v>0</v></c></row><row r="2">` + first + `<c r="C2" t="s"><v>0</v></c><c r="D2" t="inlineStr"><is><t/></is></c></row>` +
+				`<row r="3"><c r="A3" t="s"><v>0</v></c><c r="B3" t="inlineStr"/><c r="C3" t="str"><v></v></c></row>`, -1,
+			[]string{"a", "b"}, [][]any{a, b},
+		},
 		"a note to the right":            {row1 + row2 + note, -1, []string{"a", "b", "", ""}, withNote},
 		"a note to the right with spans": {strings.ReplaceAll(row1+row2+note, `<row `, `<row spans="1:4" `), -1, []string{"a", "b", "", ""}, withNote},
 		"a note in a row that is not read": {
@@ -165,7 +174,7 @@ func Test_IoXlsx_ReadSizeOfTheTable(t *testing.T) {
 		},
 		"no names": {`<row r="1"><c r="A1" s="0"/></row>`, -1, []string{}, [][]any{}},
 	} {
-		path := xlsxSheet(t, worksheet("", c.sheet, ""))
+		path := xlsxSheet(t, worksheet("", c.sheet, ""), "")
 		iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetRows(c.rows).SetNullValues(true).Read()
 		if iod.Error != nil {
 			t.Errorf("%s: %v", name, iod.Error)
@@ -189,6 +198,7 @@ func Test_IoXlsx_ReadWrongSize(t *testing.T) {
 		`<row r="2"><c r="A2"><v>20</v></c><c r="B2"><v>21</v></c><c r="C2"><v>22</v></c></row>` +
 		`<row r="4"><c r="A4"><v>40</v></c><c r="C4"><v>42</v></c></row>`
 	want := [][]any{{int64(20), nil, int64(40)}, {int64(21), nil, nil}, {int64(22), nil, int64(42)}}
+	lastRow := strings.Index(rows, `<row r="4">`)
 
 	spans := func(spans string) string { return strings.ReplaceAll(rows, `<row `, `<row spans="`+spans+`" `) }
 	dimension := func(ref string) string { return `<dimension ref="` + ref + `"/>` }
@@ -211,9 +221,20 @@ func Test_IoXlsx_ReadWrongSize(t *testing.T) {
 		"other elements":         worksheet("", rows, `<rowBreaks count="1"><brk id="2"/></rowBreaks><colBreaks><brk id="1"/></colBreaks>`),
 		"no positions":           worksheet("", noPositions.Replace(rows), ""),
 		"no positions with size": worksheet(dimension("A1:A1"), noPositions.Replace(spans("1:1")), ""),
+		"small letters":          worksheet("", strings.NewReplacer(`"A`, `"a`, `"B`, `"b`, `"C`, `"c`).Replace(rows), ""),
 		"a last row with a format": worksheet(
 			dimension("A1:C4"), rows+`<row r="1048575" hidden="1"></row><row r="1048576" hidden="1"/>`, "",
 		),
+		"a prefix in one row": worksheet("", rows[:lastRow]+
+			`<x:row r="4" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:c r="A4"><x:v>40</x:v></x:c><x:c r="C4"><x:v>42</x:v></x:c></x:row>`, ""),
+		"comments":                   worksheet("", strings.ReplaceAll(rows, `<row `, `<!-- <row r="9"><c r="Z9"><v>1</v></c></row> --><row `), ""),
+		"CDATA":                      worksheet("", strings.ReplaceAll(strings.ReplaceAll(rows, `<v>`, `<v><![CDATA[`), `</v>`, `]]></v>`), ""),
+		"the strict form":            strings.Replace(worksheet("", rows, ""), "http://schemas.openxmlformats.org/spreadsheetml/2006/main", "http://purl.oclc.org/ooxml/spreadsheetml/main", 1),
+		"rows in another order":      worksheet("", rows[lastRow:]+rows[:lastRow], ""),
+		"a row in two elements":      worksheet("", strings.Replace(rows, `<c r="C4">`, `</row><row r="4"><c r="A4"/><c r="C4">`, 1), ""),
+		"a list for a whole column":  worksheet("", rows, `<dataValidations count="1"><dataValidation type="list" sqref="C:C"><formula1>"a,b"</formula1></dataValidation></dataValidations>`),
+		"a list for the last cell":   worksheet("", rows, `<dataValidations count="1"><dataValidation type="list" sqref="XFD1048576"><formula1>"a,b"</formula1></dataValidation></dataValidations>`),
+		"an element that is not row": worksheet("", rows, `<controls><control><anchor><from><xdr:row xmlns:xdr="x">1</xdr:row></from></anchor></control></controls>`),
 	} {
 		iod := FromXlsx(ctx).SetPath(xlsxSheet(t, sheet)).SetSheet("s").SetNullValues(true).Read()
 		if iod.Error != nil || len(iod.Series) != 3 {
@@ -314,8 +335,21 @@ func worksheet(before, rows, after string) string {
 		before + `<sheetData>` + rows + `</sheetData>` + after + `</worksheet>`
 }
 
-// xlsxSheet writes a file with the XML of a sheet and returns the path of the file.
-func xlsxSheet(t *testing.T, sheet string) string {
+// xlsxSheet writes a file with the XML of a sheet and returns the path of the file. The cells
+// of the sheet can refer to the texts.
+func xlsxSheet(t *testing.T, sheet string, texts ...string) string {
+	t.Helper()
+	parts := sheetParts(t, sheet)
+	parts["xl/sharedStrings.xml"] = `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+	for _, text := range texts {
+		parts["xl/sharedStrings.xml"] += `<si><t>` + text + `</t></si>`
+	}
+	parts["xl/sharedStrings.xml"] += `</sst>`
+	return xlsxParts(t, parts)
+}
+
+// sheetParts returns the parts of a file with the XML of a sheet.
+func sheetParts(t *testing.T, sheet string) map[string]string {
 	t.Helper()
 	file := xlsx.NewFile()
 	if _, err := file.AddSheet("s"); err != nil {
@@ -326,7 +360,7 @@ func xlsxSheet(t *testing.T, sheet string) string {
 		t.Fatal(err)
 	}
 	parts["xl/worksheets/sheet1.xml"] = `<?xml version="1.0" encoding="UTF-8"?>` + sheet
-	return xlsxParts(t, parts)
+	return parts
 }
 
 // xlsxParts writes a file with these parts and returns its path.
@@ -394,10 +428,11 @@ func Test_IoXlsx_ReadValuesNotFormats(t *testing.T) {
 		{"mm:ss", []string{"0.01042824074074074", "0"}, []any{"00:15:01", "00:00:00"}},
 		{"mmss.0", []string{"0.01042824074074074", "0.010429398148148148"}, []any{"00:15:01", "00:15:01.1"}},
 		{"h:mm", []string{"43862.5", "43863"}, []any{feb1, feb2}},
+		{"h:mm", []string{"1", "1.5"}, []any{at(1900, 1, 1, 0, 0, 0, 0), at(1900, 1, 1, 12, 0, 0, 0)}},
 
 		// Hours can be more than 24.
 		{"[h]:mm", []string{"1.5", "0.75", "43862.5"}, []any{"36:00:00", "18:00:00", "1052700:00:00"}},
-		{"[HH]:mm:ss;@", []string{"1.5", "-0.75"}, []any{"36:00:00", "-18:00:00"}},
+		{"[HH]:mm:ss;@", []string{"1.5", "-0.75", "-1.52083333333333"}, []any{"36:00:00", "-18:00:00", "-36:30:00"}},
 		{"[mm]:ss", []string{"1.5", "0.75"}, []any{"36:00:00", "18:00:00"}},
 		{"[Red][s]", []string{"1.5", "0.75"}, []any{"36:00:00", "18:00:00"}},
 		{"[h]:mm", []string{"2", "1E+300"}, []any{"48:00:00", "1E+300"}},
@@ -438,6 +473,93 @@ func Test_IoXlsx_ReadValuesNotFormats(t *testing.T) {
 	}
 }
 
+// A file can use some formats by their number, without a definition. The formats of Chinese,
+// Japanese, Korean and Thai were not known, and their dates were numbers.
+func Test_IoXlsx_ReadFormatsWithoutDefinition(t *testing.T) {
+	const dates, times, numbers, hours = "date", "time", "number", "hours"
+	var ids []int
+	kinds := map[int]string{}
+	for kind, formats := range map[string][]int{
+		dates:   {14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 36, 50, 51, 54, 57, 58, 71, 72, 73, 74, 77, 81},
+		times:   {18, 19, 20, 21, 45, 47, 32, 33, 34, 35, 52, 53, 55, 56, 75, 76, 78, 80},
+		hours:   {46, 79},
+		numbers: {0, 1, 2, 3, 4, 9, 10, 11, 12, 13, 37, 38, 39, 40, 41, 42, 43, 44, 48, 49, 5, 23, 59, 70, 82, 163, 1000, 200},
+	} {
+		for _, id := range formats {
+			ids, kinds[id] = append(ids, id), kind
+		}
+	}
+
+	names, days, parts, styles := "", "", "", ""
+	for i, id := range ids {
+		names += fmt.Sprintf(`<c t="str"><v>%d</v></c>`, id)
+		days += fmt.Sprintf(`<c s="%d"><v>43862.5</v></c>`, i)
+		parts += fmt.Sprintf(`<c s="%d"><v>0.75</v></c>`, i)
+		styles += fmt.Sprintf(`<xf numFmtId="%d"/>`, id)
+	}
+	file := sheetParts(t, worksheet("", `<row>`+names+`</row><row>`+days+`</row><row>`+parts+`</row>`, ""))
+	day := time.Date(2020, 2, 1, 12, 0, 0, 0, time.UTC)
+
+	// The file can define every number. The definition counts for this file, not for the next one.
+	for _, defined := range []map[int]string{{200: "0.0", 21: "[h]:mm", 1000: "yyyy"}, {}} {
+		definitions := ""
+		for id, code := range defined {
+			definitions += fmt.Sprintf(`<numFmt numFmtId="%d" formatCode="%s"/>`, id, code)
+		}
+		file["xl/styles.xml"] = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+			`<numFmts>` + definitions + `</numFmts><cellXfs>` + styles + `</cellXfs></styleSheet>`
+		iod := FromXlsx(ctx).SetPath(xlsxParts(t, file)).SetSheet("s").Read()
+		if iod.Error != nil {
+			t.Fatal(iod.Error)
+		}
+		for i, id := range ids {
+			kind := kinds[id]
+			switch defined[id] {
+			case "[h]:mm":
+				kind = hours
+			case "yyyy":
+				kind = dates
+			}
+			want := map[string][]any{
+				dates:   {day, time.Date(1899, 12, 30, 18, 0, 0, 0, time.UTC)},
+				times:   {"2020-02-01 12:00:00", "18:00:00"},
+				hours:   {"1052700:00:00", "18:00:00"},
+				numbers: {43862.5, 0.75},
+			}[kind]
+			if got := elements(iod.At(i)); !reflect.DeepEqual(got, want) {
+				t.Errorf("format %d with the definitions %v: expected %v, got %v", id, defined, want, got)
+			}
+		}
+	}
+
+	// The names follow the formats. But what the formats of Chinese, Japanese, Korean and Thai
+	// show is not in the file.
+	known := map[int][2]string{
+		14: {"02-01-20", "12-30-99"}, 15: {"1-Feb-20", "30-Dec-99"}, 16: {"1-Feb", "30-Dec"}, 17: {"Feb-20", "Dec-99"}, 22: {"2/1/20 12:00", "12/30/99 18:00"},
+		18: {"12:00 PM", "6:00 PM"}, 19: {"12:00:00 PM", "6:00:00 PM"}, 20: {"12:00", "18:00"}, 21: {"12:00:00", "18:00:00"}, 45: {"00:00", "00:00"}, 47: {"00:00.0", "00:00.0"},
+		46: {"1052700:00:00", "18:00:00"}, 79: {"1052700:00:00", "18:00:00"},
+	}
+	for k := range 2 {
+		iod := FromXlsx(ctx).SetPath(xlsxParts(t, file)).SetSheet("s").SetHeader(1 + k).Read()
+		if iod.Error != nil {
+			t.Fatal(iod.Error)
+		}
+		for i, id := range ids {
+			want, ok := known[id]
+			if kinds[id] == numbers {
+				continue
+			} else if !ok && kinds[id] == dates {
+				want = [2]string{"2020-02-01 12:00:00", "1899-12-30 18:00:00"}
+			} else if !ok {
+				want = [2]string{"2020-02-01 12:00:00", "18:00:00"}
+			}
+			if got := iod.SeriesMeta[i].Name; got != want[k] {
+				t.Errorf("format %d: expected the name %s, got %s", id, want[k], got)
+			}
+		}
+	}
+}
+
 // Numbers and dates in a column of text are written in the short form.
 func Test_IoXlsx_ReadMixedCells(t *testing.T) {
 	file := xlsx.NewFile()
@@ -445,8 +567,7 @@ func Test_IoXlsx_ReadMixedCells(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The name of a column is what the spreadsheet shows.
-	sheet.AddRow().AddCell().SetFloatWithFormat(0.5, "0%")
+	sheet.AddRow().AddCell().SetString("a")
 	for _, c := range []struct {
 		set    func(c *xlsx.Cell)
 		format string
@@ -472,12 +593,540 @@ func Test_IoXlsx_ReadMixedCells(t *testing.T) {
 	if iod.Error != nil {
 		t.Fatal(iod.Error)
 	}
-	if name := iod.SeriesMeta[0].Name; name != "50%" {
-		t.Errorf("expected the name 50%%, got %s", name)
-	}
 	want := []any{"text", "hidden", "5.9", "2020-02-01", "2020-02-01 12:00:00", "TRUE", ""}
 	if got := elements(iod.Series[0]); !reflect.DeepEqual(got, want) {
 		t.Errorf("expected %q, got %q", want, got)
+	}
+}
+
+// The name of a column follows the format of its cell. With many formats that Excel writes, the
+// name of a date was the number of days since 1900, 2020\-02\-01 or the format itself. The time
+// 12:30 was the name 12:29. A text that the spreadsheet does not show was an empty name.
+func Test_IoXlsx_ReadNames(t *testing.T) {
+	for _, c := range []struct {
+		value, format, want string
+		want1904            string // when the days count from 1904
+	}{
+		{"43862", "mmm-yy", "Feb-20", "Feb-24"},
+		{"43862", "d-mmm", "1-Feb", "2-Feb"},
+		{"43862", "mm-dd-yy", "02-01-20", "02-02-24"},
+		{"43862", "m/d/yyyy", "2/1/2020", "2/2/2024"},
+		{"43862", "DD/MM/YYYY", "01/02/2020", "02/02/2024"},
+		{"43862", "dddd dd mmmm", "Saturday 01 February", "Friday 02 February"},
+		{"45351.520833333336", "m/d/yy h:mm", "2/29/24 12:30", "3/1/28 12:30"},
+		{"43862.75", "yyyy-mm-dd hh:mm:ss", "2020-02-01 18:00:00", "2024-02-02 18:00:00"},
+		{"43862", "yyyymmdd", "20200201", "20240202"},
+		{"43862", "mmmm d, yyyy", "February 1, 2020", "February 2, 2024"},
+		{"43862", "dddd, dd mmmm yyyy", "Saturday, 01 February 2020", "Friday, 02 February 2024"},
+		{"43862.750005787", "yyyy-mm-dd hh:mm:ss.000", "2020-02-01 18:00:00.500", "2024-02-02 18:00:00.500"},
+		{"0.375", "h:mm", "09:00", "09:00"},
+		{"0.375", "h:mm:ss", "09:00:00", "09:00:00"},
+		{"0.75", "hh:mm am/pm", "06:00 PM", "06:00 PM"},
+		{"0.25", "h am/pm", "6 AM", "6 AM"},
+		{"0.760416666666667", "mm:ss", "15:00", "15:00"},
+		{"0.760416666666667", "mm:ss.0", "15:00.0", "15:00.0"},
+		{"43862", "mmm-yy ", "Feb-20 ", "Feb-24 "},
+
+		// The number 60 is February 29 in a spreadsheet, but 1900 did not have this day.
+		{"1", "yyyy-mm-dd", "1900-01-01", "1904-01-02"},
+		{"59", "yyyy-mm-dd", "1900-02-28", "1904-02-29"},
+		{"60", "yyyy-mm-dd", "1900-02-28", "1904-03-01"},
+		{"61", "yyyy-mm-dd", "1900-03-01", "1904-03-02"},
+
+		// These were the names that did not follow the format.
+		{"43862", "dd.mm.yyyy", "01.02.2020", "02.02.2024"},
+		{"43862", `[$-409]mmm\-yy;@`, "Feb-20", "Feb-24"},
+		{"43862", `[$-F800]dddd\,\ mmmm\ dd\,\ yyyy`, "Saturday, February 01, 2020", "Friday, February 02, 2024"},
+		{"43862.75", `yyyy\-mm\-dd`, "2020-02-01", "2024-02-02"},
+		{"43862", "m-d-yyyy", "2-1-2020", "2-2-2024"},
+		{"43862", "ddd d mmm", "Sat 1 Feb", "Fri 2 Feb"},
+		{"43862", "d+m(yy)!^&'~{}<>=$,.:/-", "1+2(20)!^&'~{}<>=$,.:/-", "2+2(24)!^&'~{}<>=$,.:/-"},
+		{"43862", `_("Day"\ d" of "MMMM_)*-`, "Day 1 of February", "Day 2 of February"},
+		{"43862.75", "dd/mm/yyyy\nhh:mm", "01/02/2020\n18:00", "02/02/2024\n18:00"},
+		{"43862", `yyyy"年"m"月"d"日"`, "2020年2月1日", "2024年2月2日"},
+		{"0.75", "h:mm AM/PM", "6:00 PM", "6:00 PM"},
+		{"0.25", "h:mm AM/PM", "6:00 AM", "6:00 AM"},
+		{"0.75", "h:mm;h:mm AM/PM", "18:00", "18:00"},
+		{"0.754224537037037", "h.m.s", "18.6.5", "18.6.5"},
+		{"0.754224537037037", "HH:MM:SS", "18:06:05", "18:06:05"},
+		{"0.754224537037037", "MM:SS HH:MM", "06:05 18:06", "06:05 18:06"},
+		{"0.754224537037037", `h" hours and "mm" minutes"`, "18 hours and 06 minutes", "18 hours and 06 minutes"},
+		{"43862.754224537037", "mm/dd hh:mm mm:ss", "02/01 18:06 06:05", "02/02 18:06 06:05"},
+
+		// The number of hours, minutes or seconds can be larger than on a clock.
+		{"0.4375", "[h]:mm", "10:30", "10:30"},
+		{"0", "[h]:mm", "00:00", "00:00"},
+		{"0.375", "[h]:mm", "09:00", "09:00"},
+		{"0.375", "[HH]:MM:SS", "09:00:00", "09:00:00"},
+		{"0.4375", "[hhh]:mm", "010:30", "010:30"},
+		{"1.52083333333333", "[h]:mm", "36:30", "36:30"},
+		{"0.99999999999", "[h]:mm", "24:00", "24:00"},
+		{"0.754224537037037", "[h]:mm:ss.0", "18:06:05.0", "18:06:05.0"},
+		{"0.754224537037037", `[h]"h "m"m"`, "18h 6m", "18h 6m"},
+		{"0.754224537037037", "[h]", "18", "18"},
+		{"1.52083333333333", "[m]", "2190", "2190"},
+		{"0.00347222222222222", "[m]:ss", "5:00", "5:00"},
+		{"0.00347222222222222", "[mm]:ss", "05:00", "05:00"},
+		{"0.754224537037037", "[s].00", "65165.00", "65165.00"},
+		{"0.0000578703703703704", "[sss]", "005", "005"},
+		{"43862.75", "d [h]", "1 1052706", "2 1052706"},
+		{"-1.52083333333333", "[h]:mm", "-36:30:00", "-36:30:00"},
+
+		// A date or a time with another format is read as below the header.
+		{"43862", "[$-411]ge.m.d", "2020-02-01", "2024-02-02"},
+		{"43862.75", "mmmmm", "2020-02-01 18:00:00", "2024-02-02 18:00:00"},
+		{"0.75", `上午/下午h"时"`, "18:00:00", "18:00:00"},
+		{"0.75", "h a/p", "18:00:00", "18:00:00"},
+		{"1.5", `[h]"时"e`, "36:00:00", "36:00:00"},
+		{"3000000", "yyyy-mm-dd", "3000000", "3000000"},
+		{"-700000", "yyyy-mm-dd", "-700000", "-700000"},
+
+		{"2020", "general", "2020", "2020"},
+		{"12345678901234567", "@", "12345678901234567", "12345678901234567"},
+		{"12345678901234567", "0000", "12345678901234567", "12345678901234567"},
+		{"1.50", "general", "1.5", "1.5"},
+		{"1", `"Q"0`, "Q1", "Q1"},
+		{"0.5", "0%", "50%", "50%"},
+		{"1.256", "0.00", "1.26", "1.26"},
+		{"1234.5", `_(* #,##0.00_);_(* \(#,##0.00\);_(* "-"??_);_(@_)`, " 1234.50", " 1234.50"},
+		{"1234.5", `_-* #,##0.00\ "€"_-;\-* #,##0.00\ "€"_-`, " 1234.50 €", " 1234.50 €"},
+	} {
+		for date1904, want := range map[bool]string{false: c.want, true: c.want1904} {
+			path := xlsxNumbers(t, date1904, c.format, c.value, "1")
+			if iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetHeader(1).Read(); iod.Error != nil || iod.SeriesMeta[0].Name != want {
+				t.Errorf("%s with the format %s, days from 1904 %v: expected %s, got %v, %v", c.value, c.format, date1904, want, iod.SeriesMeta, iod.Error)
+			}
+		}
+	}
+
+	// A date can be a text in the file (d). An empty text is no name, also when the format adds
+	// something to it. A name does not follow a format with more than 255 characters, because the
+	// time for such a name is quadratic.
+	for _, c := range [][4]string{
+		{"d", "<v>2020-02-01T00:00:00.000</v>", "mmm-yy", "Feb-20"},
+		{"d", "<v>2020-02-01</v>", "mmm-yy", "Feb-20"},
+		{"d", "<v>2020-02-01T18:05:06Z</v>", "h:mm AM/PM", "6:05 PM"},
+		{"d", "<v>2020-02-01T00:00:00.000</v>", "general", "2020-02-01"},
+		{"d", "<v>2020-02-01T00:00:00.000</v>", "[$-411]ge.m.d", "2020-02-01"},
+		{"d", "<v>2020-02-01T18:05:06.5</v>", "", "2020-02-01 18:05:06.5"},
+		{"d", "<v>18:05:06</v>", "h:mm", "18:05"},
+		{"d", "<v>18:05:06</v>", "general", "18:05:06"},
+		{"d", "<v>18:05:06</v>", "[h]:mm", "18:05"},
+		{"d", "<v>09:30:00.000</v>", `[$-409]h:mm\ AM/PM;@`, "9:30 AM"},
+		{"d", "<v>00:15:01.100</v>", "mm:ss.0", "15:01.1"},
+		{"d", "<v>PT36H30M0S</v>", "[h]:mm", "36:30"},
+		{"d", "<v>PT36H30M0S</v>", `d" days "h:mm`, "1 days 12:30"},
+		{"d", "<v>PT36H30M0S</v>", "yyyy-mm-dd", "1900-01-01"},
+		{"d", "<v>1900-01-01T12:30:00.000Z</v>", "[h]:mm", "1900-01-01 12:30:00"},
+		{"d", "<v>1900-01-01T12:30:00.000Z</v>", "d [h]:mm", "1900-01-01 12:30:00"},
+		{"d", "<v>1899-12-30T12:30:00.000Z</v>", "[h]:mm", "1899-12-30 12:30:00"},
+		{"d", "<v>1899-12-30T12:30:00.000Z</v>", "h:mm", "12:30"},
+		{"inlineStr", "<is><t>a</t></is>", `@" (kg)"`, "a (kg)"},
+		{"str", "<v>a</v>", `@" (kg)"`, "a (kg)"},
+		{"str", "<v></v>", `@" (kg)"`, ""},
+		{"str", "<v>a</v>", "@" + strings.Repeat("-", 254), "a" + strings.Repeat("-", 254)},
+		{"str", "<v>a</v>", "@" + strings.Repeat("-", 255), "a"},
+		{"n", "<v>1.5</v>", "0.00" + strings.Repeat("-", 251), "1.50" + strings.Repeat("-", 251)},
+		{"n", "<v>1.5</v>", "0.00" + strings.Repeat("-", 252), "1.5"},
+		{"n", "<v>43862</v>", `yyyy"` + strings.Repeat("é", 249) + `"`, "2020" + strings.Repeat("é", 249)},
+		{"n", "<v>43862</v>", `yyyy"` + strings.Repeat("é", 250) + `"`, "2020-02-01"},
+	} {
+		parts := sheetParts(t, worksheet("", `<row><c s="0" t="`+c[0]+`">`+c[1]+`</c></row>`, ""))
+		parts["xl/styles.xml"] = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts><numFmt numFmtId="200" formatCode='` + c[2] + `'/></numFmts>` +
+			`<cellXfs><xf numFmtId="200"/></cellXfs></styleSheet>`
+		iod := FromXlsx(ctx).SetPath(xlsxParts(t, parts)).SetSheet("s").Read()
+		got := ""
+		if len(iod.Series) == 1 {
+			got = iod.SeriesMeta[0].Name
+		}
+		if iod.Error != nil || got != c[3] || (got == "") != (len(iod.Series) == 0) {
+			t.Errorf("%s of the type %s with the format %s: expected %q, got %v, %v", c[1], c[0], c[2], c[3], iod.SeriesMeta, iod.Error)
+		}
+	}
+
+	// The formats 41 and 43 are for numbers with separators. Their definition depends on the
+	// country, but the name does not.
+	for _, c := range [][3]string{
+		{"41", `_-* #,##0\ _€_-;\-* #,##0\ _€_-;_-* "-"\ _€_-;_-@_-`, " 1234"},
+		{"43", `_-* #,##0.00\ _€_-;\-* #,##0.00\ _€_-;_-* "-"??\ _€_-;_-@_-`, " 1234.40"},
+		{"43", `_ * #,##0.00_ ;_ * \-#,##0.00_ ;_ * "-"??_ ;_ @_ `, " 1234.40"},
+		{"43", "yyyy", "1903"},
+		{"44", `_-* #,##0.00\ "€"_-;\-* #,##0.00\ "€"_-;_-* "-"??\ "€"_-;_-@_-`, " 1234.40 €"},
+		{"200", `_-* #,##0.00\ _€_-;\-* #,##0.00\ _€_-;_-* "-"??\ _€_-;_-@_-`, "1234.4"},
+	} {
+		parts := sheetParts(t, worksheet("", `<row><c s="0"><v>1234.4</v></c></row>`, ""))
+		parts["xl/styles.xml"] = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts><numFmt numFmtId="` + c[0] + `" formatCode='` + c[1] + `'/></numFmts>` +
+			`<cellXfs><xf numFmtId="` + c[0] + `"/></cellXfs></styleSheet>`
+		if iod := FromXlsx(ctx).SetPath(xlsxParts(t, parts)).SetSheet("s").Read(); iod.Error != nil || len(iod.Series) != 1 || iod.SeriesMeta[0].Name != c[2] {
+			t.Errorf("the format %s with the definition %s: expected %q, got %v, %v", c[0], c[1], c[2], iod.SeriesMeta, iod.Error)
+		}
+	}
+
+	file := xlsx.NewFile()
+	sheet, err := file.AddSheet("s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := sheet.AddRow()
+	row.AddCell().SetBool(true)
+	// The format of a text can add something to it. Some of them hide the text.
+	texts := [][2]string{{`@" (kg)"`, "a  (kg)"}, {`0;-0;0;"in "@`, "in a "}, {`_(* #,##0_);_(* \(#,##0\);_(* "-"_);_(@_)`, "a "}, {"0.00", "a "}, {`;;;""`, "a "}, {`0;0;0;"x"`, "a "}}
+	for _, c := range texts {
+		cell := row.AddCell()
+		cell.SetString("a ")
+		cell.NumFmt = c[0]
+	}
+	path := filepath.Join(t.TempDir(), "in.xlsx")
+	if err := file.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	iod := FromXlsx(ctx).SetPath(path).SetSheet("s").Read()
+	if iod.Error != nil || len(iod.Series) != 1+len(texts) || iod.SeriesMeta[0].Name != "TRUE" {
+		t.Fatalf("expected %d columns and the name TRUE, got %v, %v", 1+len(texts), iod.SeriesMeta, iod.Error)
+	}
+	for i, c := range texts {
+		if got := iod.SeriesMeta[1+i].Name; got != c[1] {
+			t.Errorf("a text with the format %s: expected %q, got %q", c[0], c[1], got)
+		}
+	}
+}
+
+// Every kind of text is read as it is in the file. An inline text and the text of a formula
+// lost the spaces at their ends, and <row spans="1:2"> in a text was changed.
+func Test_IoXlsx_ReadTexts(t *testing.T) {
+	const text = `<t>  two_x001F_spaces, <![CDATA[<row spans="1:2"> & ]]>&lt;v&gt;&#10;</t>`
+	const want = "  two\x1fspaces, <row spans=\"1:2\"> & <v>\n"
+	parts := `<r><rPr><b/></rPr><t>  two_x001F_spaces, </t></r><r><t>&lt;row spans="1:2"&gt; &amp; &lt;v&gt;` + "\n" + `</t></r><rPh sb="0" eb="1"><t>how to say it</t></rPh>`
+
+	cells := []string{
+		`<c t="inlineStr"><is>` + text + `</is></c>`,
+		`<c t="inlineStr"><is>` + parts + `</is></c>`,
+		`<c t="str"><f>A1</f>` + strings.ReplaceAll(text, "t>", "v>") + `</c>`,
+		`<c t="s"><v> 0 </v></c>`,
+		`<c t="s"><v>1</v></c>`,
+	}
+	sheet := worksheet("", `<row>`+strings.Join(cells, "")+`</row><row>`+strings.Join(cells, "")+`</row>`, "")
+	path := xlsxSheet(t, sheet, strings.TrimSuffix(strings.TrimPrefix(text, "<t>"), "</t>"), `</t>`+parts+`<t>`)
+
+	iod := FromXlsx(ctx).SetPath(path).SetSheet("s").Read()
+	if iod.Error != nil {
+		t.Fatal(iod.Error)
+	}
+	if len(iod.Series) != len(cells) {
+		t.Fatalf("expected %d columns, got %d", len(cells), len(iod.Series))
+	}
+	for j, cell := range cells {
+		if name, got := iod.SeriesMeta[j].Name, iod.At(j).Get(0); name != want || got != want {
+			t.Errorf("%s: expected %q, got the name %q and the text %q", cell, want, name, got)
+		}
+	}
+}
+
+// Some programs write a date as text. Other cells have a type, too.
+func Test_IoXlsx_ReadTypesOfCells(t *testing.T) {
+	day := time.Date(2020, 1, 31, 0, 0, 0, 0, time.UTC)
+	at := time.Date(2020, 1, 31, 10, 20, 30, 5e8, time.UTC)
+	for _, c := range []struct {
+		type_  string
+		values []string
+		want   []any
+	}{
+		{"d", []string{"2020-01-31T10:20:30.5Z", "2020-01-31T10:20:30.5", "2020-01-31", "2020-01-31T00:00", "2020-01-31T00:00Z"}, []any{at, at, day, day, day}},
+		{"d", []string{"10:20:30", "10:20:30.500", "PT36H30M0S", "PT0.5S", "PT", "0", "xZ"}, []any{"10:20:30", "10:20:30.5", "36:30:00", "00:00:00.5", "PT", "0", "xZ"}},
+		{"b", []string{"1", "0", " 1 "}, []any{true, false, true}},
+		{"n", []string{"1", " 2\n", "-3"}, []any{int64(1), int64(2), int64(-3)}},
+		{"e", []string{"#N/A", "#DIV/0!"}, []any{"#N/A", "#DIV/0!"}},
+	} {
+		rows := `<row><c t="inlineStr"><is><t>a</t></is></c></row>`
+		for _, value := range c.values {
+			rows += `<row><c t="` + c.type_ + `"><v>` + value + `</v></c></row>`
+		}
+		iod := FromXlsx(ctx).SetPath(xlsxSheet(t, worksheet("", rows, ""))).SetSheet("s").Read()
+		if iod.Error != nil {
+			t.Errorf("type %s: %v", c.type_, iod.Error)
+		} else if got := elements(iod.At(0)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("type %s: expected %v, got %v", c.type_, c.want, got)
+		}
+	}
+
+	// Some programs write a time of day with the date of the number 0. Other dates are dates, also
+	// with a format for hours: SheetJS 0.18 writes 1900-01-01T12:30 for 60:30, and SheetJS 0.20
+	// writes it for 36:30.
+	for _, c := range []struct {
+		value, format, date1904 string
+		want                    any
+	}{
+		{"1899-12-30T18:05:06.500", "h:mm", "false", "18:05:06.5"},
+		{"1904-01-01T18:05:06.500", "h:mm", "true", "18:05:06.5"},
+		{"1899-12-30T00:00:00.000", "h:mm", "false", "00:00:00"},
+		{"1899-12-30T18:00:00.000", "yyyy", "false", time.Date(1899, 12, 30, 18, 0, 0, 0, time.UTC)},
+		{"1899-12-31T18:00:00.000", "h:mm", "false", time.Date(1899, 12, 31, 18, 0, 0, 0, time.UTC)},
+		{"2020-01-31T18:00:00.000", "h:mm", "false", time.Date(2020, 1, 31, 18, 0, 0, 0, time.UTC)},
+		{"1850-01-31T18:00:00.000", "h:mm", "false", time.Date(1850, 1, 31, 18, 0, 0, 0, time.UTC)},
+		{"1899-12-30T18:00:00.000", "[h]:mm", "false", time.Date(1899, 12, 30, 18, 0, 0, 0, time.UTC)},
+		{"1900-01-01T12:30:00.000", "[h]:mm", "false", time.Date(1900, 1, 1, 12, 30, 0, 0, time.UTC)},
+		{"1904-01-01T18:00:00.000", "[h]:mm", "true", time.Date(1904, 1, 1, 18, 0, 0, 0, time.UTC)},
+		{"2020-01-31T18:00:00.000", "[h]:mm", "false", time.Date(2020, 1, 31, 18, 0, 0, 0, time.UTC)},
+		{"18:00:00.000", "h:mm", "false", "18:00:00"},
+		{"18:00:00.000", "[h]:mm", "true", "18:00:00"},
+		{"18:00:00.000", "yyyy", "false", "18:00:00"},
+		{"PT36H30M0S", "h:mm", "false", "36:30:00"},
+	} {
+		parts := sheetParts(t, worksheet("", `<row><c t="str"><v>a</v></c></row><row><c t="d" s="0"><v>`+c.value+`</v></c></row>`, ""))
+		parts["xl/styles.xml"] = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts><numFmt numFmtId="200" formatCode="` + c.format + `"/></numFmts>` +
+			`<cellXfs><xf numFmtId="200"/></cellXfs></styleSheet>`
+		parts["xl/workbook.xml"] = strings.Replace(parts["xl/workbook.xml"], `date1904="false"`, `date1904="`+c.date1904+`"`, 1)
+		iod := FromXlsx(ctx).SetPath(xlsxParts(t, parts)).SetSheet("s").Read()
+		if iod.Error != nil {
+			t.Errorf("%s with the format %s: %v", c.value, c.format, iod.Error)
+		} else if got := elements(iod.At(0)); !reflect.DeepEqual(got, []any{c.want}) {
+			t.Errorf("%s with the format %s: expected %v, got %v", c.value, c.format, c.want, got)
+		}
+	}
+}
+
+// A cell that cannot be read is an error with the name of the cell. A position far outside of
+// a sheet used all memory.
+func Test_IoXlsx_ReadInvalidCells(t *testing.T) {
+	for rows, want := range map[string]string{
+		`<row r="3"><c r="C3" t="s"><v>1</v></c></row>`:           "cell C3: the file has no text 1",
+		`<row r="3"><c r="C3" t="s"><v>-1</v></c></row>`:          "cell C3: the file has no text -1",
+		`<row r="3"><c r="C3" t="s"><v>x</v></c></row>`:           "cell C3: the file has no text x",
+		`<row r="3"><c r="C3" t="x"><v>1</v></c></row>`:           "cell C3: the type x is not known",
+		`<row r="3"><c r="ZZZZ3"><v>1</v></c></row>`:              `row 3: a sheet has no cell "ZZZZ3"`,
+		`<row r="3"><c r="MWLQKWY3"><v>1</v></c></row>`:           `row 3: a sheet has no cell "MWLQKWY3"`,        // column 2^32+3
+		`<row r="3"><c r="GKGWBYLWRXTLPS3"><v>1</v></c></row>`:    `row 3: a sheet has no cell "GKGWBYLWRXTLPS3"`, // column 2^64+3
+		`<row r="3"><c r="3"><v>1</v></c></row>`:                  `row 3: a sheet has no cell "3"`,
+		`<row r="999999999"><c r="A999999999"><v>1</v></c></row>`: "a sheet has no row 999999999",
+		`<row r="-1"><c r="A1"><v>1</v></c></row>`:                "a sheet has no row -1",
+		`<row r="0"><c r="A1"><v>1</v></c></row>`:                 "a sheet has no row 0",
+
+		// These values replaced each other.
+		`<row r="3"><c r="C3"><v>1</v></c></row><row r="3"><c r="C3"><v>2</v></c></row>`: "cell C3: the sheet has two values for it",
+		`<row r="3"><c r="C3"><v>1</v></c><c r="C3"><v>2</v></c></row>`:                  "cell C3: the sheet has two values for it",
+		`<row r="2"><c><v>1</v></c></row><row r="1"/><row><c><v>2</v></c></row>`:         "cell A2: the sheet has two values for it",
+		`<row r="3"><c r="C3"><v>1</v></c>`:                                              "xl/worksheets/sheet1.xml",
+	} {
+		iod := FromXlsx(ctx).SetPath(xlsxSheet(t, worksheet("", rows, ""), "text 0")).SetSheet("s").Read()
+		if iod.Error == nil || !strings.Contains(iod.Error.Error(), want) {
+			t.Errorf("%s: expected an error with %q, got %v", rows, want, iod.Error)
+		}
+	}
+
+	// The last cell of Excel is XFD1048576. This package could write larger sheets before.
+	large := `<row r="1048577"><c r="XFE1048577"><v>5</v></c></row>`
+	iod := FromXlsx(ctx).SetPath(xlsxSheet(t, worksheet("", large, ""))).SetSheet("s").SetHeader(1048576).Read()
+	if iod.Error != nil || len(iod.Series) != 16385 || iod.SeriesMeta[16384].Name != "5" {
+		t.Errorf("expected 16385 columns, got %d, %v", len(iod.Series), iod.Error)
+	}
+}
+
+// The relations of a file give the names of its parts. Most files use the same names for the
+// texts and the formats, and some files do not have their relations.
+func Test_IoXlsx_ReadWithoutRelations(t *testing.T) {
+	file := xlsx.NewFile()
+	sheet, err := file.AddSheet("s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, row := sheet.AddRow(), sheet.AddRow()
+	header.AddCell().SetString("text")
+	header.AddCell().SetString("day")
+	row.AddCell().SetString("x")
+	row.AddCell().SetFloatWithFormat(43862, "yyyy-mm-dd")
+	parts, err := file.MarshallParts()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const name = "xl/_rels/workbook.xml.rels"
+	relation := regexp.MustCompile(`<Relationship [^>]*/(sharedStrings|styles)"[^>]*></Relationship>`)
+	if found := relation.FindAllString(parts[name], -1); len(found) != 2 {
+		t.Fatalf("expected two relations, got %v in %s", found, parts[name])
+	}
+	for what, text := range map[string]string{
+		"without the relations":       "",
+		"with relations to no part":   `<Relationship Id="x" Target="no.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/$1"/>`,
+		"with relations to the parts": "$0",
+	} {
+		changed := maps.Clone(parts)
+		changed[name] = relation.ReplaceAllString(parts[name], text)
+		iod := FromXlsx(ctx).SetPath(xlsxParts(t, changed)).SetSheet("s").Read()
+		if iod.Error != nil || len(iod.Series) != 2 {
+			t.Errorf("%s: expected two columns, got %v, %v", what, iod.SeriesMeta, iod.Error)
+		} else if text, day := iod.At(0).Get(0), iod.At(1).Get(0); text != "x" || day != time.Date(2020, 2, 1, 0, 0, 0, 0, time.UTC) {
+			t.Errorf("%s: expected x and 2020-02-01, got %v and %v", what, text, day)
+		}
+	}
+
+	// A file does not need to have these parts. A cell without a valid format is a number.
+	rows := `<row><c t="inlineStr"><is><t>a</t></is></c></row><row><c s="0"><v>1.5</v></c></row><row><c s="-1"><v>2.5</v></c></row><row><c s="9"><v>3.5</v></c></row>`
+	parts = sheetParts(t, worksheet("", rows, ""))
+	delete(parts, "xl/sharedStrings.xml")
+	delete(parts, "xl/styles.xml")
+	iod := FromXlsx(ctx).SetPath(xlsxParts(t, parts)).SetSheet("s").Read()
+	if iod.Error != nil || len(iod.Series) != 1 || iod.SeriesMeta[0].Name != "a" || !reflect.DeepEqual(elements(iod.At(0)), []any{1.5, 2.5, 3.5}) {
+		t.Errorf("without the parts: expected the column a with 1.5, 2.5 and 3.5, got %v, %v, %v", iod.SeriesMeta, iod.Series, iod.Error)
+	}
+}
+
+// The name of a part can start at the folder xl or at the root of the file. Some programs write
+// a name from the root without the slash at the start.
+func Test_IoXlsx_ReadTargets(t *testing.T) {
+	parts := sheetParts(t, worksheet("", `<row><c><v>10</v></c></row><row><c><v>1</v></c></row>`, ""))
+	const name, target = "xl/_rels/workbook.xml.rels", `Target="worksheets/sheet1.xml"`
+	if strings.Count(parts[name], target) != 1 {
+		t.Fatalf("expected the target of a sheet in %s", parts[name])
+	}
+	for other, found := range map[string]bool{
+		"worksheets/sheet1.xml": true, "/xl/worksheets/sheet1.xml": true, "xl/worksheets/sheet1.xml": true,
+		"./worksheets/sheet1.xml": true, "../xl/worksheets/sheet1.xml": true, "Worksheets/Sheet1.xml": true,
+		"worksheets/sheet2.xml": false, "/worksheets/sheet1.xml": false, "sheet1.xml": false, "": false,
+	} {
+		changed := maps.Clone(parts)
+		changed[name] = strings.Replace(parts[name], target, `Target="`+other+`"`, 1)
+		iod := FromXlsx(ctx).SetPath(xlsxParts(t, changed)).SetSheet("s").Read()
+		if found && (iod.Error != nil || len(iod.Series) != 1 || iod.SeriesMeta[0].Name != "10") {
+			t.Errorf("target %q: expected the column 10, got %v, %v", other, iod.SeriesMeta, iod.Error)
+		} else if !found && (iod.Error == nil || iod.Error.Error() != "Sheet s not found") {
+			t.Errorf("target %q: expected that the sheet is not found, got %v, %v", other, iod.SeriesMeta, iod.Error)
+		}
+	}
+}
+
+// The file can have other sheets and other parts. They were all copied to memory, and a
+// folder with compressed data was an error.
+func Test_IoXlsx_ReadOtherParts(t *testing.T) {
+	const main = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`
+	const relation = `" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/`
+	const empty = `<row r="1048576" hidden="1"/>` // Excel does not need a row for every number
+	parts := [][2]string{
+		{"xl/workbook.xml", `<workbook ` + main + `><sheets><sheet name="Chart1" sheetId="1" r:id="rId9"/><sheet name="data" sheetId="3" r:id="rId1"/>` +
+			`<sheet name="other" sheetId="2" r:id="rId2"/></sheets></workbook>`},
+		{"xl/_rels/workbook.xml.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+			`<Relationship Id="rId1` + relation + `worksheet" Target="/xl/worksheets/first.xml"/>` +
+			`<Relationship Id="rId2` + relation + `worksheet" Target="worksheets/sheet1.xml"/>` +
+			`<Relationship Id="rId3` + relation + `sharedStrings" Target="texts/all.xml"/>` +
+			`<Relationship Id="rId4` + relation + `styles" Target="/xl/Formats.xml"/>` +
+			`<Relationship Id="rId9` + relation + `chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>`},
+		{"xl/texts/all.xml", `<sst ` + main + `><si><t>a</t></si></sst>`},
+		{"xl/formats.xml", `<styleSheet ` + main + `><numFmts count="1"><numFmt numFmtId="170" formatCode="yyyy\-mm"/></numFmts>` +
+			`<cellStyleXfs><xf numFmtId="2"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="170"/><xf numFmtId="14"/></cellXfs></styleSheet>`},
+		{"xl/worksheets/first.xml", `<worksheet ` + main + `><sheetData><row><c t="s"><v>0</v></c><c s="1"><v>43862</v></c></row>` +
+			`<row><c s="1"><v>43861</v></c><c s="2"><v>43862</v></c></row>` + empty + `</sheetData></worksheet>`},
+		{"xl/worksheets/sheet1.xml", `<worksheet ` + main + `><sheetData><row><c><v>7</v></c></row>` + empty + `</sheetData></worksheet>`},
+		{"xl/chartsheets/sheet1.xml", `<chartsheet ` + main + `/>`},
+		{"xl/media/picture.png", strings.Repeat("\x00", 30<<20)},
+		{"xl/folder_", ""},
+	}
+
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for _, part := range parts {
+		w, err := z.Create(part[0])
+		if err == nil {
+			_, err = io.WriteString(w, part[1])
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	unknown, err := z.CreateRaw(&zip.FileHeader{Name: "xl/worksheets/old.xml", Method: 99, CompressedSize64: 3, UncompressedSize64: 3})
+	if err == nil {
+		_, err = unknown.Write([]byte("???"))
+	}
+	if err == nil {
+		err = z.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "in.xlsx")
+	// The package zip does not write the data of a folder.
+	if err := os.WriteFile(path, bytes.ReplaceAll(b.Bytes(), []byte("xl/folder_"), []byte("xl/folder/")), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	iod := FromXlsx(ctx).SetPath(path).SetSheet("data").Read()
+	runtime.ReadMemStats(&after)
+	if iod.Error != nil {
+		t.Fatal(iod.Error)
+	}
+	day := time.Date(2020, 1, 31, 0, 0, 0, 0, time.UTC)
+	if len(iod.Series) != 2 || iod.SeriesMeta[0].Name != "a" || iod.SeriesMeta[1].Name != "2020-02" ||
+		!reflect.DeepEqual(elements(iod.At(0)), []any{day}) || !reflect.DeepEqual(elements(iod.At(1)), []any{day.AddDate(0, 0, 1)}) {
+		t.Errorf("expected the columns a and 2020-02 with one date, got %v %v", iod.SeriesMeta, iod.Series)
+	}
+	if used := (after.TotalAlloc - before.TotalAlloc) >> 20; used > 5 {
+		t.Errorf("expected less than 5 MB for 4 cells, got %d", used)
+	}
+
+	// A sheet with a chart has no cells. It was the sheet of another part, when the number was the same.
+	for _, name := range []string{"Chart1", "", "Data"} {
+		if iod := FromXlsx(ctx).SetPath(path).SetSheet(name).Read(); iod.Error == nil || iod.Error.Error() != "Sheet "+name+" not found" {
+			t.Errorf("%q: expected that the sheet is not found, got %d columns, %v", name, len(iod.Series), iod.Error)
+		}
+	}
+}
+
+// A part that has something else in it is an error. Without a check, such a sheet is a table
+// without columns.
+func Test_IoXlsx_ReadPartsWithOtherContent(t *testing.T) {
+	parts := sheetParts(t, worksheet("", `<row><c><v>1</v></c></row>`, ""))
+	for _, name := range []string{"xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/worksheets/sheet1.xml", "xl/sharedStrings.xml", "xl/styles.xml"} {
+		if iod := FromXlsx(ctx).SetPath(xlsxParts(t, parts)).SetSheet("s").Read(); iod.Error != nil || len(iod.Series) != 1 {
+			t.Fatalf("expected one column, got %v, %v", iod.SeriesMeta, iod.Error)
+		}
+		for _, content := range []string{
+			"", `<?xml version="1.0" encoding="UTF-8"?>`, "no XML", `<html><body><table><tr><td>1</td></tr></table></body></html>`,
+			`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"></worksheet>`,
+		} {
+			changed := maps.Clone(parts)
+			changed[name] = content
+			iod := FromXlsx(ctx).SetPath(xlsxParts(t, changed)).SetSheet("s").Read()
+			if iod.Error == nil || !strings.Contains(iod.Error.Error(), name) {
+				t.Errorf("%s with the content %q: expected an error with its name, got %v, %v", name, content, iod.SeriesMeta, iod.Error)
+			}
+		}
+	}
+}
+
+// A damaged file is an error, also when the damage is after the last row.
+func Test_IoXlsx_ReadDamagedFile(t *testing.T) {
+	for _, damaged := range []string{"<v>1</v>", "after the rows"} {
+		var b bytes.Buffer
+		z := zip.NewWriter(&b)
+		in, err := zip.OpenReader(xlsxSheet(t, worksheet("", `<row><c><v>1</v></c></row>`, strings.Repeat(" ", 10_000)+"<!-- after the rows -->")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range in.File {
+			content, err := part.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, err := z.CreateHeader(&zip.FileHeader{Name: part.Name, Method: zip.Store})
+			if err == nil {
+				_, err = io.Copy(w, content)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		in.Close()
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "in.xlsx")
+		other := strings.NewReplacer("1", "2", "after", "other").Replace(damaged)
+		if err := os.WriteFile(path, bytes.Replace(b.Bytes(), []byte(damaged), []byte(other), 1), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if iod := FromXlsx(ctx).SetPath(path).SetSheet("s").Read(); !errors.Is(iod.Error, zip.ErrChecksum) {
+			t.Errorf("%s: expected an error about the checksum, got %v", damaged, iod.Error)
+		}
 	}
 }
 
@@ -494,20 +1143,27 @@ func Test_IoXlsx_ReadCellOfAnotherType(t *testing.T) {
 // and a number that is too high gave a frame without columns.
 func Test_IoXlsx_ReadHeaderRow(t *testing.T) {
 	path := xlsxFile(t, []string{"title"}, []string{"a", "b"}, []string{"1", "2"})
-	for _, header := range []int{-1, 3, 100} {
-		iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetHeader(header).Read()
-		if iod.Error == nil || !strings.Contains(iod.Error.Error(), fmt.Sprintf("SetHeader(%d)", header)) {
-			t.Errorf("SetHeader(%d): expected an error, got %v", header, iod.Error)
+	withFormats := xlsxSheet(t, worksheet("", `<row r="1"><c><v>1</v></c></row><row r="3"><c><v>2</v></c></row><row r="4"><c s="0"/></row><row r="5"/>`,
+		`<rowBreaks count="2"><brk id="4"/><brk id="5"/></rowBreaks>`))
+	lastRowFirst := xlsxSheet(t, worksheet("", `<row r="3"><c r="A3"><v>2</v></c></row><row r="1"><c r="A1"><v>1</v></c></row>`, ""))
+	for _, path := range []string{path, withFormats, lastRowFirst} {
+		for _, header := range []int{-1, 3, 4, 100} {
+			iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetHeader(header).Read()
+			if iod.Error == nil || !strings.Contains(iod.Error.Error(), fmt.Sprintf("SetHeader(%d): the sheet has 3 rows", header)) {
+				t.Errorf("SetHeader(%d): expected an error, got %v", header, iod.Error)
+			}
 		}
 	}
 
 	path = xlsxFile(t, []string{"a title", "", "", "and a date"}, []string{"a", "b"}, []string{"1", "2"})
-	iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetHeader(1).Read()
-	if iod.Error != nil {
-		t.Fatal(iod.Error)
-	}
-	if len(iod.Series) != 2 || iod.SeriesMeta[1].Name != "b" || iod.Series[1].Get(0) != int64(2) {
-		t.Errorf("SetHeader(1): expected the columns a and b with 1 and 2, got %v", iod.SeriesMeta)
+	for _, rows := range []int{-1, 1, math.MaxInt} {
+		iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetHeader(1).SetRows(rows).Read()
+		if iod.Error != nil {
+			t.Fatal(iod.Error)
+		}
+		if len(iod.Series) != 2 || iod.SeriesMeta[1].Name != "b" || iod.NRows() != 1 || iod.Series[1].Get(0) != int64(2) {
+			t.Errorf("SetHeader(1), SetRows(%d): expected the columns a and b with 1 and 2, got %v", rows, iod.SeriesMeta)
+		}
 	}
 
 	// An empty sheet has no columns.

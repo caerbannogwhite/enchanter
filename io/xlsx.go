@@ -3,16 +3,19 @@ package io
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"maps"
 	"math"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
@@ -28,7 +31,16 @@ import (
 // a cell with the format 0.00 is 12.345. A date is a number in the file, and only the
 // format of the cell says that it is a date. It is read as a time, exact to the
 // millisecond. A time of day without a date and a number of hours, such as 36:30 in a
-// cell with the format [h]:mm, are read as text: 36:30:00.
+// cell with the format [h]:mm, are read as text: 36:30:00. Some programs write a date as a
+// text such as 2020-01-31T10:20:30. It is read as a time, also with the format [h]:mm.
+//
+// The name of a column follows the format of its cell, such as 50% or Jan-20. It can differ from
+// what a spreadsheet shows:
+//   - The names of months and days are in English.
+//   - A date in the short form of the computer is 01-31-20.
+//   - A date with a format that is not known is 2020-01-31.
+//   - The time 9:00 is 09:00, and seconds are not rounded.
+//   - The number 1,234 is 1234.
 //
 // The table ends at the last row and at the last column that have a name or a value. A
 // column with values and without a name in the header has an empty name.
@@ -124,62 +136,29 @@ func (r *XlsxReader) Read() *IoData {
 	return &iod
 }
 
-type xlsxRowReader struct {
-	rows     []*xlsx.Row
-	row      int // the next row
-	cols     int
-	date1904 bool                  // the days of a date count from 1904, not from 1900
-	kinds    map[string]numberKind // by number format
+// An xlsxTable has the values of a sheet from the header on. It gives the rows below the header
+// to readRowData.
+type xlsxTable struct {
+	values  map[int][]string // by the index of the row
+	columns int
+	lastRow int // the index of the last row with a value
+	row     int // the index of the next row
+	allRows int // the number of rows in the sheet, up to the last one with a value
 }
 
-func (r *xlsxRowReader) Read() ([]string, error) {
-	if r.row >= len(r.rows) {
+func (t *xlsxTable) Read() ([]string, error) {
+	if t.row > t.lastRow {
 		return nil, io.EOF
 	}
-
-	cells := r.rows[r.row].Cells
-	r.row++
-
-	values := make([]string, r.cols)
-	for i, cell := range cells[:min(len(cells), r.cols)] {
-		values[i] = r.text(cell)
-	}
+	values := make([]string, t.columns)
+	copy(values, t.values[t.row])
+	t.row++
 	return values, nil
 }
 
-// isEmptyXlsxCell reports whether the cell has no value. XlsxWriter makes a text cell
-// without a text for a null, and this is a value. Cells that are not in the file have no
-// number format.
-func isEmptyXlsxCell(cell *xlsx.Cell) bool {
-	return cell.Value == "" && (cell.Type() != xlsx.CellTypeString || cell.NumFmt == "")
-}
-
 // position gives the name that the cell has in a spreadsheet, such as B7.
-func (r *xlsxRowReader) position(cell int) string {
-	return "cell " + xlsx.GetCellIDStringFromCoords(cell, r.row-1)
-}
-
-// text returns the value of a cell in a form that the type guesser can read.
-func (r *xlsxRowReader) text(cell *xlsx.Cell) string {
-	switch cell.Type() {
-	case xlsx.CellTypeBool:
-		return cell.String() // TRUE or FALSE
-	case xlsx.CellTypeNumeric:
-		kind, ok := r.kinds[cell.NumFmt]
-		if !ok {
-			kind = kindOfNumber(cell.NumFmt)
-			r.kinds[cell.NumFmt] = kind
-		}
-		if text := timeText(cell.Value, kind, r.date1904); text != "" {
-			return text
-		}
-		// A float64 does not keep all digits of a whole number.
-		if _, err := strconv.ParseInt(cell.Value, 10, 64); err != nil {
-			text, _ := cell.GeneralNumeric()
-			return text
-		}
-	}
-	return unescapeXlsx(cell.Value)
+func (t *xlsxTable) position(cell int) string {
+	return "cell " + xlsx.GetCellIDStringFromCoords(cell, t.row-1)
 }
 
 // A numberKind says what the number in a cell stands for. This depends on the number
@@ -193,10 +172,12 @@ const (
 	hoursNumber            // days that are shown in hours, minutes or seconds
 )
 
+// What a number format shows as it is, and what is between brackets: a color, a condition or a
+// language, but also hours.
+const formatLiteral = `"[^"]*"?|[\\_*].?|\[[^\]]*\]?`
+
 var (
-	// What a number format shows as it is, and what is between brackets: a color, a
-	// condition or a language, but also hours.
-	formatLiterals = regexp.MustCompile(`"[^"]*("|$)|[\\_*].?|\[[^\]]*(\]|$)`)
+	formatLiterals = regexp.MustCompile(formatLiteral)
 	formatHours    = regexp.MustCompile(`^\[(h+|m+|s+)\]$`)
 )
 
@@ -223,172 +204,568 @@ func kindOfNumber(format string) numberKind {
 	return plainNumber
 }
 
-// timeText returns the date or the time that a number stands for. It returns an empty
-// text for a plain number, and for a number that is no date.
-func timeText(number string, kind numberKind, date1904 bool) string {
-	days, err := strconv.ParseFloat(number, 64)
-	if err != nil || kind == plainNumber || math.IsNaN(days) || math.Abs(days) > 1e7 {
-		return ""
-	}
-	const msPerDay = 24 * 60 * 60 * 1000
-
-	if kind == hoursNumber || kind == clockNumber && days < 1 {
-		sign := ""
-		if days < 0 {
-			sign, days = "-", -days
-		}
-		ms := int64(math.Round(days * msPerDay))
-		text := fmt.Sprintf("%s%02d:%02d:%02d.%03d", sign, ms/3600_000, ms/60_000%60, ms/1000%60, ms%1000)
-		return strings.TrimRight(strings.TrimRight(text, "0"), ".")
-	}
-
-	first := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
-	if date1904 {
-		first = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
-	} else if days >= 1 && days < 60 {
-		days++ // a spreadsheet counts a February 29 in 1900, which did not exist
-	}
-	t := time.UnixMilli(first.UnixMilli() + int64(math.Round(days*msPerDay))).UTC()
-	if t.Year() < 0 || t.Year() > 9999 {
-		return ""
-	}
-	if t.Equal(t.Truncate(24 * time.Hour)) {
-		return t.Format("2006-01-02")
-	}
-	return t.Format("2006-01-02 15:04:05.999")
-}
-
-// openXlsx opens the file. The library drops the cells that are outside of the size that the
-// file gives for a sheet and for a row. The size is optional, and some programs write a wrong
-// one. So the library gets another size here.
-func openXlsx(path string) (*xlsx.File, error) {
-	in, err := zip.OpenReader(path)
-	if err != nil {
-		return nil, err
-	}
-	defer in.Close()
-
-	var content bytes.Buffer
-	out := zip.NewWriter(&content)
-	for _, file := range in.File {
-		if strings.HasPrefix(file.Name, "xl/worksheets/") {
-			err = copyXlsxSheet(out, file)
-		} else {
-			err = out.Copy(file)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file.Name, err)
-		}
-	}
-	if err := out.Close(); err != nil {
-		return nil, err
-	}
-	return xlsx.OpenBinary(content.Bytes())
-}
-
-func copyXlsxSheet(out *zip.Writer, file *zip.File) error {
-	in, err := file.Open()
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	sheet, err := io.ReadAll(in)
-	if err != nil {
-		return err
-	}
-	part, err := out.CreateHeader(&zip.FileHeader{Name: file.Name, Method: zip.Store})
-	if err != nil {
-		return err
-	}
-	_, err = part.Write(withXlsxSize(sheet))
-	return err
-}
-
 var (
-	xlsxSheetData = regexp.MustCompile(`<(\w+:)?sheetData\b`)
-	xlsxRowNumber = regexp.MustCompile(`\sr\s*=\s*["'](\d+)`)
-	xlsxRowSpans  = regexp.MustCompile(`\sspans\s*=\s*("[^"]*"|'[^']*')`)
+	xlsxFormatParts = regexp.MustCompile(`(?is)y+|m+|d+|h+|s+|\.0+|am/pm|` + formatLiteral + `|.`)
+
+	// What the letters of a time format are in a layout of the package time.
+	xlsxLayouts = map[string]string{
+		"yyyy": "2006", "yy": "06", "mmmm": "January", "mmm": "Jan", "mm": "01", "m": "1",
+		"dddd": "Monday", "ddd": "Mon", "dd": "02", "d": "2", "hh": "15", "h": "15", "ss": "05", "s": "5", "am/pm": "PM",
+	}
+
+	// The milliseconds of what [h], [m] and [s] count.
+	xlsxUnits = map[byte]int64{'h': 3600_000, 'm': 60_000, 's': 1000}
 )
 
-// withXlsxSize returns the XML of a sheet without the sizes of the rows, and with a second
-// dimension that has all rows. The library uses the last dimension, and only for the number
-// of rows.
-func withXlsxSize(sheet []byte) []byte {
-	start := xlsxSheetData.FindIndex(sheet)
-	if start == nil {
-		return sheet
+// timeName returns a time in a number format. A format such as [h]:mm shows the milliseconds
+// since the first day as hours, and the name is empty when they are negative. It is also empty
+// when the format has letters that are not in xlsxLayouts, such as the year of an emperor.
+func timeName(t time.Time, ms int64, format string) string {
+	parts := xlsxFormatParts.FindAllString(format, -1)
+	if end := slices.Index(parts, ";"); end >= 0 {
+		parts = parts[:end] // the formats for negative numbers, zero and text follow
 	}
-	// The names of all elements can have the same prefix.
-	rowTag := bytes.Replace(sheet[start[0]:start[1]], []byte("sheetData"), []byte("row"), 1)
+	// closest returns the letter for a date or a time before a part, with the step -1, or after it.
+	closest := func(i, step int) byte {
+		for i += step; i >= 0 && i < len(parts); i += step {
+			if letters := strings.ToLower(parts[i]); xlsxLayouts[letters] != "" {
+				return letters[0]
+			} else if formatHours.MatchString(letters) {
+				return letters[1]
+			}
+		}
+		return 0
+	}
+	has12Hours := slices.ContainsFunc(parts, func(part string) bool { return strings.EqualFold(part, "am/pm") })
 
-	var rows bytes.Buffer
-	count := 0
-	for rest := sheet[start[0]:]; ; {
-		before, after, found := bytes.Cut(rest, rowTag)
-		rows.Write(before)
-		if !found {
+	var name strings.Builder
+	for i, part := range parts {
+		letters := strings.ToLower(part)
+		layout := xlsxLayouts[letters]
+		switch {
+		case letters == "hh" && has12Hours:
+			layout = "03"
+		case letters == "h" && has12Hours:
+			layout = "3"
+		case (letters == "mm" || letters == "m") && (closest(i, -1) == 'h' || closest(i, 1) == 's'):
+			layout = strings.Replace(layout, "1", "4", 1) // a minute, not a month
+		case strings.HasPrefix(part, ".0"):
+			layout = part // a part of a second
+		}
+
+		switch {
+		case layout != "":
+			name.WriteString(t.Format(layout))
+		case part[0] == '"':
+			name.WriteString(strings.Trim(part, `"`))
+		case part[0] == '\\':
+			name.WriteString(part[1:])
+		case strings.Contains(" -/:.,+()!^&'~{}<>=$\n", part):
+			name.WriteString(part)
+		case formatHours.MatchString(letters) && ms >= 0:
+			digits := len(letters) - len("[]")
+			if letters == "[h]" {
+				digits = 2 // as for h
+			}
+			fmt.Fprintf(&name, "%0*d", digits, ms/xlsxUnits[letters[1]])
+		case !strings.Contains("_*[", part[:1]) || formatHours.MatchString(letters):
+			return ""
+		}
+	}
+	return name.String()
+}
+
+const msPerDay = 24 * 60 * 60 * 1000
+
+// timeAt returns the time that a spreadsheet shows for the milliseconds since the first day.
+func (w *xlsxWorkbook) timeAt(ms int64) time.Time {
+	t := time.UnixMilli(w.firstDay.UnixMilli() + ms).UTC()
+	if w.firstDay.Year() == 1899 && ms >= msPerDay && ms < 60*msPerDay {
+		t = t.AddDate(0, 0, 1) // a spreadsheet counts a February 29 in 1900, which did not exist
+	}
+	return t
+}
+
+// numberToTime returns the date or the time that a number stands for. It returns an empty text
+// for a number that is no date.
+func (w *xlsxWorkbook) numberToTime(number string, format xlsxFormat, isName bool) string {
+	days, err := strconv.ParseFloat(number, 64)
+	if err != nil || math.IsNaN(days) || math.Abs(days) > 1e7 {
+		return ""
+	}
+	ms := int64(math.Round(days * msPerDay))
+	return timeText(w.timeAt(ms), ms, format, isName)
+}
+
+// isoToTime returns the date or the time that a text in the form of ISO 8601 stands for, such as
+// 2020-01-31T10:20:30Z.
+func (w *xlsxWorkbook) isoToTime(text string, format xlsxFormat, isName bool) string {
+	value := strings.TrimSuffix(text, "Z")
+	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02"} {
+		if t, err := time.Parse(layout, value); err == nil {
+			ms := t.UnixMilli() - w.firstDay.UnixMilli()
+			if format.kind != clockNumber || ms < 0 {
+				// This is no time of day. The hours for a format such as [h]:mm are not known:
+				// 1900-01-01T12:30 is 36:30 in some files. In others it is 60:30, because their
+				// programs do not count a February 29 in 1900.
+				format.kind, ms = dateNumber, -1
+			}
+			return timeText(t, ms, format, isName)
+		}
+	}
+	if hours, err := isoHours(value); err == nil {
+		format.kind = hoursNumber
+		return timeText(w.timeAt(hours.Milliseconds()), hours.Milliseconds(), format, isName)
+	}
+	return text
+}
+
+// isoHours returns the duration in a text such as 10:20:30 or PT36H30M0S.
+func isoHours(text string) (time.Duration, error) {
+	if duration, ok := strings.CutPrefix(text, "PT"); ok {
+		return time.ParseDuration(strings.ToLower(duration))
+	}
+	t, err := time.Parse("15:04:05", text)
+	return t.Sub(t.Truncate(24 * time.Hour)), err
+}
+
+// timeText returns a time as text. Some formats show the milliseconds since the first day as
+// hours. The text is empty for a year that a spreadsheet does not have.
+func timeText(t time.Time, ms int64, format xlsxFormat, isName bool) string {
+	name, isDate := "", t.Year() >= 0 && t.Year() <= 9999
+	if isName && isDate {
+		name = timeName(t, ms, format.code)
+	}
+	switch {
+	case name != "":
+		return name
+	case format.kind == hoursNumber || format.kind == clockNumber && ms < msPerDay:
+		sign := ""
+		if ms < 0 {
+			sign, ms = "-", -ms
+		}
+		text := fmt.Sprintf("%s%02d:%02d:%02d.%03d", sign, ms/3600_000, ms/60_000%60, ms/1000%60, ms%1000)
+		return strings.TrimRight(strings.TrimRight(text, "0"), ".")
+	case !isDate:
+		return ""
+	case t.Equal(t.Truncate(24 * time.Hour)):
+		return t.Format("2006-01-02")
+	}
+	return t.Format("2006-01-02 15:04:05.999999999")
+}
+
+// An xlsxWorkbook reads the parts of an XLSX file, which is a ZIP archive with XML files.
+//
+// The library of the writer can read files as well. But it drops the cells that are outside of
+// the size that the file gives for a sheet. The size is optional, and some programs write a
+// wrong one.
+type xlsxWorkbook struct {
+	parts    map[string]*zip.File // by the name in lower case
+	sheets   map[string]string    // the part of each sheet
+	firstDay time.Time            // the date with the number 0
+	texts    []string             // a cell can have the index of its text
+	formats  []xlsxFormat         // and the index of its number format
+}
+
+type xlsxFormat struct {
+	code string
+	kind numberKind
+}
+
+// text returns a text. For the name of a column, the format can add something, as @" (kg)" does.
+func (f xlsxFormat) text(text string, isName bool) string {
+	if !isName || text == "" || !strings.Contains(f.code, "@") {
+		return text
+	}
+	cell := xlsx.Cell{NumFmt: f.code}
+	cell.SetString(text)
+	return cell.String()
+}
+
+// xlsxFormats has the number formats that a file does not need to define.
+var xlsxFormats = map[int]string{
+	1: "0", 2: "0.00", 3: "#,##0", 4: "#,##0.00", 9: "0%", 10: "0.00%", 11: "0.00e+00", 12: "# ?/?", 13: "# ??/??",
+	14: "mm-dd-yy", 15: "d-mmm-yy", 16: "d-mmm", 17: "mmm-yy", 22: "m/d/yy h:mm",
+	18: "h:mm AM/PM", 19: "h:mm:ss AM/PM", 20: "h:mm", 21: "h:mm:ss", 45: "mm:ss", 46: "[h]:mm:ss", 47: "mm:ss.0",
+	37: "#,##0 ;(#,##0)", 38: "#,##0 ;[red](#,##0)", 39: "#,##0.00;(#,##0.00)", 40: "#,##0.00;[red](#,##0.00)",
+	41: `_(* #,##0_);_(* \(#,##0\);_(* "-"_);_(@_)`, 42: `_("$"* #,##0_);_("$"* \(#,##0\);_("$"* "-"_);_(@_)`,
+	43: `_(* #,##0.00_);_(* \(#,##0.00\);_(* "-"??_);_(@_)`, 44: `_("$"* #,##0.00_);_("$"* \(#,##0.00\);_("$"* "-"??_);_(@_)`,
+	48: "##0.0e+0", 49: "@",
+}
+
+// xlsxKinds has the formats that are dates and times in Chinese, Japanese, Korean and Thai. What
+// they show depends on the language of the spreadsheet, which is not in the file. A format can be
+// a time in one language and a date in another one. A time that has days is read as a date.
+var xlsxKinds = map[numberKind][]int{
+	dateNumber:  {27, 28, 29, 30, 31, 36, 50, 51, 54, 57, 58, 71, 72, 73, 74, 77, 81},
+	clockNumber: {32, 33, 34, 35, 52, 53, 55, 56, 75, 76, 78, 80},
+	hoursNumber: {79},
+}
+
+// An xlsxText is a text, or the parts of a text that have a format.
+type xlsxText struct {
+	Text  string   `xml:"t"`
+	Parts []string `xml:"r>t"`
+}
+
+func (t xlsxText) String() string {
+	return unescapeXlsx(t.Text + strings.Join(t.Parts, ""))
+}
+
+// An xlsxCell is a cell as it is in the file.
+type xlsxCell struct {
+	Position string   `xml:"r,attr"`
+	Type     string   `xml:"t,attr"`
+	Format   int      `xml:"s,attr"`
+	Value    *string  `xml:"v"`
+	Inline   xlsxText `xml:"is"`
+}
+
+func openXlsx(archive *zip.Reader) (*xlsxWorkbook, error) {
+	w := &xlsxWorkbook{parts: map[string]*zip.File{}, sheets: map[string]string{}}
+	for _, part := range archive.File {
+		w.parts[strings.ToLower(part.Name)] = part
+	}
+
+	// The names of the elements make sure that a part has the right content.
+	var workbook struct {
+		XMLName    xml.Name `xml:"workbook"`
+		Properties struct {
+			Date1904 bool `xml:"date1904,attr"`
+		} `xml:"workbookPr"`
+		Sheets []struct {
+			Name     string `xml:"name,attr"`
+			Relation string `xml:"id,attr"`
+		} `xml:"sheets>sheet"`
+	}
+	var relations struct {
+		XMLName   xml.Name `xml:"Relationships"`
+		Relations []struct {
+			ID     string `xml:"Id,attr"`
+			Type   string `xml:"Type,attr"`
+			Target string `xml:"Target,attr"`
+		} `xml:"Relationship"`
+	}
+	var texts struct {
+		XMLName xml.Name   `xml:"sst"`
+		Texts   []xlsxText `xml:"si"`
+	}
+	var styles struct {
+		XMLName xml.Name `xml:"styleSheet"`
+		Formats []struct {
+			Number int    `xml:"numFmtId,attr"`
+			Code   string `xml:"formatCode,attr"`
+		} `xml:"numFmts>numFmt"`
+		Cells []struct {
+			Format int `xml:"numFmtId,attr"`
+		} `xml:"cellXfs>xf"`
+	}
+	decode := func(part string, v any) error {
+		return w.read(part, func(d *xml.Decoder) error { return d.Decode(v) })
+	}
+
+	if err := decode("xl/workbook.xml", &workbook); err != nil {
+		return nil, err
+	}
+	if err := decode("xl/_rels/workbook.xml.rels", &relations); err != nil {
+		return nil, err
+	}
+	// These are the usual names. Some files do not have the relations of these parts, and a file
+	// does not need to have the parts.
+	textsPart, stylesPart := "xl/sharedStrings.xml", "xl/styles.xml"
+	for _, relation := range relations.Relations {
+		// The target is relative to the folder xl, or it starts with a slash. Some programs
+		// write a name that starts at the root of the file without the slash.
+		part := path.Join("xl", relation.Target)
+		if strings.HasPrefix(relation.Target, "/") || !w.has(part) {
+			part = strings.TrimPrefix(relation.Target, "/")
+		}
+		if !w.has(part) {
+			continue
+		}
+		switch path.Base(relation.Type) {
+		case "worksheet":
+			for _, sheet := range workbook.Sheets {
+				if sheet.Relation == relation.ID {
+					w.sheets[sheet.Name] = part
+				}
+			}
+		case "sharedStrings":
+			textsPart = part
+		case "styles":
+			stylesPart = part
+		}
+	}
+	if w.has(textsPart) {
+		if err := decode(textsPart, &texts); err != nil {
+			return nil, err
+		}
+	}
+	if w.has(stylesPart) {
+		if err := decode(stylesPart, &styles); err != nil {
+			return nil, err
+		}
+	}
+
+	w.firstDay = time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+	if workbook.Properties.Date1904 {
+		w.firstDay = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	for _, text := range texts.Texts {
+		w.texts = append(w.texts, text.String())
+	}
+	formats := map[int]xlsxFormat{}
+	for kind, numbers := range xlsxKinds {
+		for _, number := range numbers {
+			formats[number] = xlsxFormat{kind: kind}
+		}
+	}
+	for number, code := range xlsxFormats {
+		formats[number] = xlsxFormat{code, kindOfNumber(code)}
+	}
+	for _, format := range styles.Formats {
+		kind := kindOfNumber(format.Code)
+		if kind == plainNumber && (format.Number == 41 || format.Number == 43) {
+			continue // the library cannot read the definition of some countries, such as _€
+		}
+		if utf8.RuneCountInString(format.Code) > xlsxMaxFormat {
+			format.Code = "" // the library would need quadratic time for a name
+		}
+		formats[format.Number] = xlsxFormat{format.Code, kind}
+	}
+	for _, cell := range styles.Cells {
+		w.formats = append(w.formats, formats[cell.Format])
+	}
+	return w, nil
+}
+
+func (w *xlsxWorkbook) has(part string) bool {
+	return w.parts[strings.ToLower(part)] != nil
+}
+
+// read calls a function with the XML of a part.
+func (w *xlsxWorkbook) read(part string, f func(d *xml.Decoder) error) error {
+	if !w.has(part) {
+		return fmt.Errorf("the file has no part %s", part)
+	}
+	content, err := w.parts[strings.ToLower(part)].Open()
+	if err == nil {
+		defer content.Close()
+		err = f(xml.NewDecoder(content))
+	}
+	if err == nil {
+		_, err = io.Copy(io.Discard, content) // the checksum is at the end
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", part, err)
+	}
+	return nil
+}
+
+// Former versions of this package could write more rows and columns than Excel allows, so they
+// are read. A position that is far outside of a sheet is an error, because the table would have
+// all the rows and columns before it.
+const (
+	xlsxReadRows    = 16 * xlsxMaxRows
+	xlsxReadColumns = 16 * xlsxMaxColumns
+)
+
+// eachCell calls f for the cells of a sheet, with the index of the row and of the column.
+func (w *xlsxWorkbook) eachCell(part string, f func(row, column int, cell *xlsxCell) error) error {
+	return w.read(part, func(d *xml.Decoder) error {
+		number := 0 // of the row, the first one is 1
+		for {
+			token, err := d.Token()
+			if err == io.EOF {
+				return fmt.Errorf("this is no sheet, the element sheetData is missing")
+			} else if err != nil {
+				return err
+			}
+			if end, ok := token.(xml.EndElement); ok && end.Name.Local == "sheetData" {
+				return nil
+			}
+			start, ok := token.(xml.StartElement)
+			if !ok || start.Name.Local != "row" {
+				continue
+			}
+			var row struct {
+				Number *int       `xml:"r,attr"`
+				Cells  []xlsxCell `xml:"c"`
+			}
+			if err := d.DecodeElement(&row, &start); err != nil {
+				return err
+			}
+
+			// The number of a row and the position of a cell are optional.
+			number++
+			if row.Number != nil {
+				number = *row.Number
+			}
+			if number < 1 || number > xlsxReadRows {
+				return fmt.Errorf("a sheet has no row %d", number)
+			}
+			column := -1
+			for i := range row.Cells {
+				cell := &row.Cells[i]
+				column++
+				if cell.Position != "" {
+					column = xlsxColumn(cell.Position)
+				}
+				if column < 0 || column >= xlsxReadColumns {
+					return fmt.Errorf("row %d: a sheet has no cell %q", number, cell.Position)
+				}
+				if err := f(number-1, column, cell); err != nil {
+					return fmt.Errorf("cell %s: %w", xlsx.GetCellIDStringFromCoords(column, number-1), err)
+				}
+			}
+		}
+	})
+}
+
+// xlsxColumn returns the index of the column in the position of a cell, such as 1 for B7. When
+// the position is not valid, the index is not in a sheet.
+func xlsxColumn(position string) int {
+	column := 0
+	for _, c := range strings.ToUpper(position) {
+		if c < 'A' || c > 'Z' || column > xlsxReadColumns {
 			break
 		}
-		var attributes []byte
-		attributes, rest, _ = bytes.Cut(after, []byte(">"))
+		column = 26*column + int(c-'A') + 1
+	}
+	return column - 1
+}
 
-		count++ // a row does not need to have a number
-		if number := xlsxRowNumber.FindSubmatch(attributes); number != nil {
-			n, _ := strconv.Atoi(string(number[1]))
-			count = max(count, n)
+// readTable reads the values of a sheet. The table has the header and the rows below it, or only
+// the first of them when rows is not negative.
+func (w *xlsxWorkbook) readTable(part string, header, rows int) (*xlsxTable, error) {
+	t := &xlsxTable{values: map[int][]string{}, row: header + 1}
+	err := w.eachCell(part, func(row, column int, cell *xlsxCell) error {
+		text, err := w.text(cell, row == header)
+		// XlsxWriter makes a text cell without a value for a null, which belongs to the table.
+		// Other cells without a value are only in the file because they have a format.
+		if err != nil || text == "" && (cell.Type != "s" || cell.Value != nil) {
+			return err
 		}
 
-		rows.Write(rowTag)
-		rows.Write(xlsxRowSpans.ReplaceAll(attributes, nil))
-		rows.WriteByte('>')
+		t.allRows = max(t.allRows, row+1)
+		if row < header || rows >= 0 && row-header > rows {
+			return nil
+		}
+		t.lastRow, t.columns = max(t.lastRow, row), max(t.columns, column+1)
+		values := t.values[row]
+		if values == nil {
+			values = make([]string, 0, t.columns)
+		}
+		for len(values) <= column {
+			values = append(values, "")
+		}
+		if values[column] != "" {
+			return fmt.Errorf("the sheet has two values for it")
+		}
+		values[column] = text
+		t.values[row] = values
+		return nil
+	})
+	return t, err
+}
+
+// text returns the value of a cell in a form that the type guesser can read. For the name of a
+// column, a number has its format.
+func (w *xlsxWorkbook) text(cell *xlsxCell, isName bool) (string, error) {
+	value := ""
+	if cell.Value != nil {
+		value = *cell.Value
 	}
-	return slices.Concat(sheet[:start[0]], fmt.Appendf(nil, `<dimension ref="A1:A%d"/>`, count), rows.Bytes())
+	var format xlsxFormat
+	if cell.Format >= 0 && cell.Format < len(w.formats) {
+		format = w.formats[cell.Format]
+	}
+	switch cell.Type {
+	case "inlineStr":
+		return format.text(cell.Inline.String(), isName), nil
+	case "str": // the text of a formula
+		return format.text(unescapeXlsx(value), isName), nil
+	case "e": // the error of a formula
+		return unescapeXlsx(value), nil
+	}
+
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", nil
+	}
+	switch cell.Type {
+	case "s":
+		i, err := strconv.Atoi(value)
+		if err != nil || i < 0 || i >= len(w.texts) {
+			return "", fmt.Errorf("the file has no text %s", value)
+		}
+		return format.text(w.texts[i], isName), nil
+	case "b":
+		switch value {
+		case "0":
+			return "FALSE", nil
+		case "1":
+			return "TRUE", nil
+		}
+		return value, nil
+	case "d":
+		return w.isoToTime(value, format, isName), nil
+	case "n", "":
+		return w.numberText(value, format, isName), nil
+	}
+	return "", fmt.Errorf("the type %s is not known", cell.Type)
+}
+
+func (w *xlsxWorkbook) numberText(value string, format xlsxFormat, isName bool) string {
+	cell := xlsx.Cell{Value: value}
+	if format.kind != plainNumber {
+		if text := w.numberToTime(value, format, isName); text != "" {
+			return text
+		}
+	} else if isName {
+		if number, err := cell.Float(); err == nil {
+			cell.SetFloatWithFormat(number, format.code)
+			cell.Value = value // a float64 does not keep all digits
+			return cell.String()
+		}
+	}
+	// A float64 does not keep all digits of a whole number.
+	if _, err := strconv.ParseInt(value, 10, 64); err != nil {
+		value, _ = cell.GeneralNumeric()
+	}
+	return value
 }
 
 func readXlsx(
 	path string, sheet string, header, rows int, nullValues bool,
 	guessDataTypeLen int, schema *meta.Schema, ctx *enchanter.Context,
 ) ([]string, []series.Series, error) {
-	wb, err := openXlsx(path)
+	archive, err := zip.OpenReader(path)
 	if err != nil {
 		return nil, nil, err
 	}
+	defer archive.Close()
 
-	sh, ok := wb.Sheet[sheet]
+	workbook, err := openXlsx(&archive.Reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("readXlsx: %w", err)
+	}
+	part, ok := workbook.sheets[sheet]
 	if !ok {
 		return nil, nil, fmt.Errorf("Sheet %s not found", sheet)
 	}
-
-	if header < 0 || header > 0 && header >= len(sh.Rows) {
-		return nil, nil, fmt.Errorf("readXlsx: SetHeader(%d): the sheet has %d rows, and the first one is 0", header, len(sh.Rows))
+	table, err := workbook.readTable(part, header, rows)
+	if err != nil {
+		return nil, nil, fmt.Errorf("readXlsx: %w", err)
+	}
+	if header < 0 || header > 0 && header >= table.allRows {
+		return nil, nil, fmt.Errorf("readXlsx: SetHeader(%d): the sheet has %d rows, and the first one is 0", header, table.allRows)
 	}
 
-	// The sheet can have more cells than the table, because they have a format.
-	lastRow, cols := header, 0
-	for i := header; i < len(sh.Rows) && (rows < 0 || i-header <= rows); i++ {
-		for j, cell := range sh.Rows[i].Cells {
-			if !isEmptyXlsxCell(cell) {
-				lastRow, cols = i, max(cols, j+1)
-			}
-		}
-	}
+	names := make([]string, table.columns)
+	copy(names, table.values[header])
 
-	names := make([]string, cols)
-	if cols > 0 {
-		for j, cell := range sh.Rows[header].Cells[:min(len(sh.Rows[header].Cells), cols)] {
-			names[j] = unescapeXlsx(cell.String())
-		}
-	}
-
-	xlsxRowReader := &xlsxRowReader{
-		rows:     sh.Rows[:min(len(sh.Rows), lastRow+1)],
-		row:      header + 1,
-		cols:     cols,
-		date1904: wb.Date1904,
-		kinds:    map[string]numberKind{},
-	}
-
-	series, err := readRowData(xlsxRowReader, nullValues, guessDataTypeLen, rows, schema, ctx)
+	series, err := readRowData(table, nullValues, guessDataTypeLen, rows, schema, ctx)
 	if err == nil {
 		series, err = matchHeader(series, len(names), ctx)
 	}
@@ -548,6 +925,7 @@ const (
 	xlsxMaxRows       = 1 << 20
 	xlsxMaxColumns    = 1 << 14
 	xlsxMaxCharacters = 1<<15 - 1
+	xlsxMaxFormat     = 255
 )
 
 // fitsInXlsxCell reports whether the text is short enough for a cell. Excel uses UTF-16,
