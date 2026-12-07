@@ -1,9 +1,13 @@
 package dataframe
 
 import (
+	"bytes"
+	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/series"
@@ -116,4 +120,114 @@ func TestAddSeries_FromGoroutines(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Goroutines can read files with the same context. Each frame has the texts of
+// its own file. This used to stop the process with "concurrent map writes".
+func TestReadCsv_ManyGoroutines(t *testing.T) {
+	const rows = 5000
+	ctx := enchanter.NewContext()
+
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			want := [][]string{{"own", "shared"}}
+			for i := 0; i < rows; i++ {
+				want = append(want, []string{fmt.Sprintf("file %d, row %d", g, i), fmt.Sprintf("row %d", i)})
+			}
+			var csv strings.Builder
+			for _, row := range want {
+				fmt.Fprintf(&csv, "%q,%s\n", row[0], row[1])
+			}
+
+			df := ReadCsv(ctx).SetReader(strings.NewReader(csv.String())).Read()
+			if got := df.Records(true); df.Err() != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("file %d: the frame is not what the file holds, error %v", g, df.Err())
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// Several goroutines can use the same context and the same frames at the same
+// time. The race detector finds a write to something they share, even when the
+// results are right.
+func TestFrame_ManyGoroutines(t *testing.T) {
+	const rows = 2000
+	ctx := enchanter.NewContext()
+
+	var csv strings.Builder
+	csv.WriteString("id,name,v,flag,at\n")
+	for i := 0; i < rows; i++ {
+		fmt.Fprintf(&csv, "%d,name %d,%d.5,%v,2020-01-%02d\n", i%50, i, i%7, i%3 == 0, 1+i%28)
+	}
+	read := func() DataFrame { return ReadCsv(ctx).SetReader(strings.NewReader(csv.String())).Read() }
+	frame := read()
+	took := make([]time.Duration, rows)
+	nulls := make([]bool, rows)
+	for i := range took {
+		took[i] = time.Duration(i) * time.Second
+		nulls[i] = i%5 == 0
+	}
+	frame = frame.AddSeriesFromDurations("took", took, nulls, false)
+	other := frame.Select("id", "name", "v").Slice(0, rows/2)
+	grouped := frame.GroupBy("id", "flag")
+
+	written := func(write func(b *bytes.Buffer) error) func() string {
+		return func() string {
+			var b bytes.Buffer
+			if err := write(&b); err != nil {
+				return err.Error()
+			}
+			return b.String()
+		}
+	}
+	records := func(f func() DataFrame) func() string {
+		return func() string {
+			df := f()
+			return fmt.Sprint(df.Err(), df.Types(), df.Records(true))
+		}
+	}
+
+	operations := map[string]func() string{
+		"ReadCsv":        records(read),
+		"AddSeries":      records(func() DataFrame { return frame.AddSeries("sum", frame.Col("v").Add(frame.Col("id"))) }),
+		"Replace":        records(func() DataFrame { return frame.Replace("v", frame.Col("v").Mul(-1.0)) }),
+		"Select":         records(func() DataFrame { return frame.Select("v", "id") }),
+		"SelectMatching": records(func() DataFrame { return frame.SelectMatching("^v") }),
+		"SelectAt":       records(func() DataFrame { return frame.SelectAt(3, 1) }),
+		"Filter":         records(func() DataFrame { return frame.Filter(frame.Col("v").Gt(2.0).And(frame.Col("flag"))) }),
+		"Slice":          records(func() DataFrame { return frame.Slice(10, 200) }),
+		"TakeIndices":    records(func() DataFrame { return frame.TakeIndices([]int{5, 3, 5}) }),
+		"OrderBy":        records(func() DataFrame { return frame.OrderBy(Desc("v"), Asc("name")) }),
+		"Join":           records(func() DataFrame { return frame.Join(JoinLeft, other, "id", "name") }),
+		"Ungroup":        records(func() DataFrame { return grouped.Ungroup() }),
+		"Agg": records(func() DataFrame {
+			return grouped.Agg(Count(), Sum("v"), Mean("v"), Median("v"), Min("v"), Max("v"), Std("v")).Run().OrderBy(Asc("id"), Asc("flag"))
+		}),
+		"new texts":     records(func() DataFrame { return frame.AddSeries("new", frame.Col("name").Add(" ").Add(frame.Col("v"))) }),
+		"Table":         func() string { return frame.Table(NewPPrintParams()) },
+		"ToArrowRecord": func() string { return fmt.Sprint(frame.ToArrowRecord()) },
+		"WriteCsv":      written(func(b *bytes.Buffer) error { return frame.WriteCsv().SetWriter(b).Write() }),
+		"WriteJson":     written(func(b *bytes.Buffer) error { return frame.WriteJson().SetWriter(b).Write() }),
+		"WriteHtml":     written(func(b *bytes.Buffer) error { return frame.WriteHtml().SetWriter(b).Write() }),
+		"WriteMarkdown": written(func(b *bytes.Buffer) error { return frame.WriteMarkdown().SetWriter(b).Write() }),
+	}
+
+	var wg sync.WaitGroup
+	for name, operation := range operations {
+		want := operation()
+		for g := 0; g < 3; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if got := operation(); got != want {
+					t.Errorf("%s: the result is different when other goroutines use the frame\nexpected %.200s\ngot      %.200s", name, want, got)
+				}
+			}()
+		}
+	}
+	wg.Wait()
 }

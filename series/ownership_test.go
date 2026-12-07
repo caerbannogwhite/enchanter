@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -246,5 +247,43 @@ func Test_Methods_KeepTheContext(t *testing.T) {
 		if res := c.run(); res.Err() == nil && res.Context() != ctx {
 			t.Errorf("%s: the result has the context %p, expected %p", c.name, res.Context(), ctx)
 		}
+	}
+}
+
+// Several goroutines can use the same series at the same time, as long as none
+// of them changes it in place. The race detector finds a write to something
+// they share, even when the results are right.
+func Test_Methods_ManyGoroutines(t *testing.T) {
+	together := func(f func()) {
+		var wg sync.WaitGroup
+		for g := 0; g < 4; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				f()
+			}()
+		}
+		wg.Wait()
+	}
+
+	for _, c := range methodCalls(t) {
+		want := contents(c.run())
+		together(func() {
+			if got := contents(c.run()); got != want {
+				t.Errorf("%s: expected %s, got %s", c.name, want, got)
+			}
+		})
+	}
+
+	// The methods without arguments that do not return a series.
+	for _, newSource := range newSources() {
+		v := reflect.ValueOf(newSource().Group())
+		together(func() {
+			for m := 0; m < v.NumMethod(); m++ {
+				if v.Method(m).Type().NumIn() == 0 {
+					v.Method(m).Call(nil)
+				}
+			}
+		})
 	}
 }

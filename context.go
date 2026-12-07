@@ -1,13 +1,19 @@
 package enchanter
 
 import (
-	"fmt"
+	"hash/maphash"
 	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/apache/arrow-go/v18/arrow/memory"
 )
 
+// A Context holds the settings and the texts that series and frames share.
+//
+// Several goroutines can use the same Context, for example to read files at the
+// same time. Change its settings before that: the methods that start with Set
+// are not safe while another goroutine uses the Context.
 type Context struct {
 	// StringPool is a pool of strings that are used by the series.
 	// This is used to reduce the number of allocations and to allow for fast comparisons.
@@ -91,84 +97,96 @@ func (ctx *Context) SetQuote(s string) *Context {
 	return ctx
 }
 
+// poolShards is the number of parts of a StringPool.
+const poolShards = 256
+
 // StringPool is a pool of strings that are used by the series.
 // This is used to reduce the number of allocations and to allow for fast comparisons.
+//
+// Several goroutines can use the same pool. It is split into parts with a lock
+// each, so that they seldom wait for each other. With one lock for the whole
+// pool, reading 8 files at the same time took longer than reading them one after
+// another.
 type StringPool struct {
-	sync.RWMutex
-	pool      map[string]*string
-	naTextPtr *string
+	seed   maphash.Seed
+	shards [poolShards]poolShard
+}
+
+type poolShard struct {
+	mu   sync.Mutex
+	pool map[string]*string
+	_    [48]byte // keeps the locks on different cache lines
 }
 
 func NewStringPool() *StringPool {
-	pool := &StringPool{pool: make(map[string]*string)}
-	return pool
+	return &StringPool{seed: maphash.MakeSeed()}
 }
 
 func (sp *StringPool) SetNaText(s string) *StringPool {
-	sp.Lock()
-	defer sp.Unlock()
-	sp.naTextPtr = sp.Put(s)
-
+	sp.Put(s)
 	return sp
+}
+
+// shard returns the part of the pool that the string belongs to.
+func (sp *StringPool) shard(s string) *poolShard {
+	return &sp.shards[maphash.String(sp.seed, s)%poolShards]
 }
 
 // Get returns the address of the string if it exists in the pool, otherwise nil.
 func (sp *StringPool) Get(s string) *string {
-	if entry, ok := sp.pool[s]; ok {
-		return entry
-	}
-	return nil
+	shard := sp.shard(s)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	return shard.pool[s]
 }
 
 // Put returns the address of the string if it exists in the pool, otherwise it adds it to the pool and returns its address.
 func (sp *StringPool) Put(s string) *string {
-	if entry, ok := sp.pool[s]; ok {
+	shard := sp.shard(s)
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+
+	if entry, ok := shard.pool[s]; ok {
 		return entry
 	}
 
-	// Create a new string and add it to the pool
-	addr := &s
-	sp.pool[s] = addr
-	return addr
+	if shard.pool == nil {
+		shard.pool = make(map[string]*string)
+	}
+	// The address of s itself would cost an allocation in every call.
+	added := s
+	shard.pool[s] = &added
+	return &added
 }
 
-// PutSync returns the address of the string if it exists in the pool, otherwise it adds it to the pool and returns its address.
-// This version is thread-safe.
+// PutSync is the same as Put.
+//
+// Deprecated: Put can be used from several goroutines too.
 func (sp *StringPool) PutSync(s string) *string {
-	sp.RLock()
-	entry, ok := sp.pool[s]
-	sp.RUnlock()
-	if ok {
-		return entry
-	}
-
-	sp.Lock()
-	defer sp.Unlock()
-	if entry, ok := sp.pool[s]; ok {
-		// Someone else inserted the string while we were waiting
-		return entry
-	}
-
-	// Create a new string and add it to the pool
-	sp.pool[s] = &s
-	return sp.pool[s]
+	return sp.Put(s)
 }
 
+// Len returns the number of strings in the pool.
 func (sp *StringPool) Len() int {
-	return len(sp.pool)
+	n := 0
+	for i := range sp.shards {
+		shard := &sp.shards[i]
+		shard.mu.Lock()
+		n += len(shard.pool)
+		shard.mu.Unlock()
+	}
+	return n
 }
 
 func (sp *StringPool) ToString() string {
-	out := "StringPool["
-	for _, v := range sp.pool {
-		out += *v + ", "
+	var all []string
+	for i := range sp.shards {
+		shard := &sp.shards[i]
+		shard.mu.Lock()
+		for s := range shard.pool {
+			all = append(all, s)
+		}
+		shard.mu.Unlock()
 	}
-	out = out[:len(out)-2] + "]"
-	return out
-}
-
-func (sp *StringPool) debugPrint() {
-	for k, v := range sp.pool {
-		fmt.Printf("%s: %p\n", k, v)
-	}
+	return "StringPool[" + strings.Join(all, ", ") + "]"
 }
