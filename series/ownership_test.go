@@ -159,14 +159,30 @@ func overwrite(s Series) {
 	}
 }
 
-// No method that returns a series changes the series it is called on or its
-// arguments, and nothing done to the result later shows in them. The methods
-// in inPlaceMethods and viewMethods are the documented exceptions.
+// methodCall is a method of a series with arguments to call it with.
+type methodCall struct {
+	name   string // the type, the method and the types of the arguments
+	method string
+	s      Series
+	args   []any
+}
+
+func (c methodCall) run() Series {
+	in := []reflect.Value{}
+	for _, arg := range c.args {
+		in = append(in, reflect.ValueOf(arg))
+	}
+	return reflect.ValueOf(c.s).MethodByName(c.method).Call(in)[0].Interface().(Series)
+}
+
+// methodCalls returns calls of every method that returns a series, for every
+// type. Each call has a series of its own.
 //
-// The test finds the methods by itself. It fails for a method it has no
-// arguments for, so a new method has to follow the rules or be listed above.
-func Test_Methods_LeaveTheirSourceAlone(t *testing.T) {
+// It finds the methods by itself and fails for a method it has no arguments
+// for, so the tests that use it also cover the methods added later.
+func methodCalls(t *testing.T) []methodCall {
 	seriesType := reflect.TypeOf((*Series)(nil)).Elem()
+	calls := []methodCall{}
 
 	for typeName, newSource := range newSources() {
 		typ := reflect.TypeOf(newSource())
@@ -180,37 +196,55 @@ func Test_Methods_LeaveTheirSourceAlone(t *testing.T) {
 				t.Errorf("%s.%s: add arguments for this method to methodArgs", typeName, method.Name)
 				continue
 			}
-
 			for _, args := range argLists {
-				s := newSource()
-				in := []reflect.Value{}
-				before := []string{contents(s)}
-				call := typeName + "." + method.Name
+				name := typeName + "." + method.Name
 				for _, arg := range args {
-					in = append(in, reflect.ValueOf(arg))
-					before = append(before, contents(arg))
-					call += fmt.Sprintf(" %T", arg)
+					name += fmt.Sprintf(" %T", arg)
 				}
-				unchanged := func(when string) bool {
-					if after := contents(s); after != before[0] {
-						t.Errorf("%s: the source changed %s\nbefore %s\nafter  %s", call, when, before[0], after)
-						return false
-					}
-					for i, arg := range args {
-						if after := contents(arg); after != before[i+1] {
-							t.Errorf("%s: the argument changed %s\nbefore %s\nafter  %s", call, when, before[i+1], after)
-							return false
-						}
-					}
-					return true
-				}
+				calls = append(calls, methodCall{name, method.Name, newSource(), args})
+			}
+		}
+	}
+	return calls
+}
 
-				res := reflect.ValueOf(s).MethodByName(method.Name).Call(in)[0].Interface().(Series)
-				if unchanged("in the call") && !slices.Contains(viewMethods, method.Name) {
-					overwrite(res)
-					unchanged("when the result was written to")
+// No method that returns a series changes the series it is called on or its
+// arguments, and nothing done to the result later shows in them. The methods
+// in inPlaceMethods and viewMethods are the documented exceptions.
+func Test_Methods_LeaveTheirSourceAlone(t *testing.T) {
+	for _, c := range methodCalls(t) {
+		before := []string{contents(c.s)}
+		for _, arg := range c.args {
+			before = append(before, contents(arg))
+		}
+		unchanged := func(when string) bool {
+			if after := contents(c.s); after != before[0] {
+				t.Errorf("%s: the source changed %s\nbefore %s\nafter  %s", c.name, when, before[0], after)
+				return false
+			}
+			for i, arg := range c.args {
+				if after := contents(arg); after != before[i+1] {
+					t.Errorf("%s: the argument changed %s\nbefore %s\nafter  %s", c.name, when, before[i+1], after)
+					return false
 				}
 			}
+			return true
+		}
+
+		res := c.run()
+		if unchanged("in the call") && !slices.Contains(viewMethods, c.method) {
+			overwrite(res)
+			unchanged("when the result was written to")
+		}
+	}
+}
+
+// The result of a method has the context of its source. Without it, the next
+// operation on the result fails.
+func Test_Methods_KeepTheContext(t *testing.T) {
+	for _, c := range methodCalls(t) {
+		if res := c.run(); res.Err() == nil && res.Context() != ctx {
+			t.Errorf("%s: the result has the context %p, expected %p", c.name, res.Context(), ctx)
 		}
 	}
 }

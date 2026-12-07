@@ -234,12 +234,16 @@ func generateOperation(info BuildInfo) []ast.Stmt {
 
 	switch resSeriesType {
 
-	// NA: the only parameter is the size of the result series
+	// NA: the only parameters are the size of the result series and the context
 	case "NAs":
 		params = []ast.Expr{
 			&ast.KeyValueExpr{
 				Key:   &ast.Ident{Name: "size"},
 				Value: &ast.Ident{Name: RESULT_SIZE_VAR_NAME},
+			},
+			&ast.KeyValueExpr{
+				Key:   &ast.Ident{Name: "ctx"},
+				Value: &ast.Ident{Name: fmt.Sprintf("%s.ctx", info.Op1VarName)},
 			},
 		}
 

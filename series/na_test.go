@@ -484,3 +484,31 @@ func Test_SeriesNA_CastToStrings(t *testing.T) {
 		t.Error("nulls must stay null through the concatenation")
 	}
 }
+
+// An operation with NA gives NA, and that can be used like any other operand.
+func Test_SeriesNA_ResultsCanBeUsedAgain(t *testing.T) {
+	x := NewSeriesInt64([]int64{1, 2}, nil, true, ctx)
+	na := NewSeriesNA(2, ctx)
+
+	for _, c := range []struct {
+		name string
+		s    Series
+		want []string
+	}{
+		{"(x + NA) + x", x.Add(na).Add(x), []string{NA_TEXT, NA_TEXT}},
+		{"(x + NA) + 1", x.Add(na).Add(int64(1)), []string{NA_TEXT, NA_TEXT}},
+		{"(NA * x) * NA", na.Mul(x).Mul(na), []string{NA_TEXT, NA_TEXT}},
+		{"(x + NA) coalesce 7", x.Add(na).Coalesce(int64(7)), []string{"7", "7"}},
+		{"(x + NA).Append(text)", x.Add(na).Append("text"), []string{NA_TEXT, NA_TEXT, "text"}},
+		{"(x + NA) as times", x.Add(na).Cast(meta.TimeType), []string{NA_TEXT, NA_TEXT}},
+		{"(x + NA) as strings", x.Add(na).Cast(meta.StringType), []string{NA_TEXT, NA_TEXT}},
+	} {
+		if c.s.Err() != nil {
+			t.Errorf("%s: %v", c.name, c.s.Err())
+			continue
+		}
+		if got := c.s.DataAsString(); !utils.CheckEqSliceString(got, c.want, nil, c.name) {
+			t.Errorf("%s: expected %v, got %v", c.name, c.want, got)
+		}
+	}
+}
