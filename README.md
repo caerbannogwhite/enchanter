@@ -82,7 +82,7 @@ documentation on [pkg.go.dev](https://pkg.go.dev/github.com/caerbannogwhite/ench
 | Arrow IPC (Feather) |  ✅  |  ✅   |                                          |
 | XPT (SAS transport) |  ✅  |  ✅   | versions 5–9                             |
 | XLSX                |  ✅  |  ✅   |                                          |
-| JSON                |  ✅  |  ✅   | record-oriented                          |
+| JSON                |  ✅  |  ✅   | one object per column: `{"id": {"0": 1}}` |
 | HTML                |  ✅  |  ✅   | tables                                   |
 | Markdown            |  ✅  |  ✅   | tables                                   |
 | SAS7BDAT            |  ✅  |   —   | read-only, via kshedden/datareader        |

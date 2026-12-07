@@ -204,7 +204,8 @@ func (r *JsonReader) Read() DataFrame {
 ////////////////////////			JSON WRITER
 
 // JsonWriter writes JSON data from a DataFrame. Create one with WriteJson,
-// configure it with the Set methods, then call Write.
+// configure it with the Set methods, then call Write. The format is described
+// on io.JsonWriter.
 type JsonWriter struct {
 	writer *encio.JsonWriter
 }
