@@ -132,46 +132,34 @@ func (s Times) Cast(t meta.BaseType) Series {
 		return Errors{fmt.Sprintf("Times.Cast: cannot cast to %s", t.String())}
 
 	case meta.IntType:
-		data := make([]int, len(s.data))
-		for i, v := range s.data {
-			data[i] = int(v.UnixNano())
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, s.sorted, timeToInt)
 		return Ints{
-			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   copyMask(s.nullMask),
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.Int64Type:
-		data := make([]int64, len(s.data))
-		for i, v := range s.data {
-			data[i] = v.UnixNano()
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, s.sorted, timeToInt64)
 		return Int64s{
-			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   copyMask(s.nullMask),
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.Float64Type:
-		data := make([]float64, len(s.data))
-		for i, v := range s.data {
-			data[i] = float64(v.UnixNano())
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, s.sorted, timeToFloat)
 		return Float64s{
-			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   copyMask(s.nullMask),
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -207,16 +195,12 @@ func (s Times) Cast(t meta.BaseType) Series {
 		return s.Copy()
 
 	case meta.DurationType:
-		data := make([]time.Duration, len(s.data))
-		for i, v := range s.data {
-			data[i] = v.Sub(time.Time{})
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, s.sorted, timeToDuration)
 		return Durations{
-			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   copyMask(s.nullMask),
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}

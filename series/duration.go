@@ -115,16 +115,12 @@ func (s Durations) Cast(t meta.BaseType) Series {
 		return Errors{fmt.Sprintf("Durations.Cast: cannot cast to %s", t.String())}
 
 	case meta.IntType:
-		data := make([]int, len(s.data))
-		for i, v := range s.data {
-			data[i] = int(v.Nanoseconds())
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, s.sorted, durationToInt)
 		return Ints{
-			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   copyMask(s.nullMask),
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}

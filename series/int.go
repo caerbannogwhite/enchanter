@@ -211,7 +211,7 @@ func (s Ints) Cast(t meta.BaseType) Series {
 	case meta.TimeType:
 		data := make([]time.Time, len(s.data))
 		for i, v := range s.data {
-			data[i] = time.Unix(0, int64(v))
+			data[i] = int64ToTime(int64(v))
 		}
 
 		return Times{

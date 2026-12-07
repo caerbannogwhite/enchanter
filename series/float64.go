@@ -5,7 +5,6 @@ import (
 	"math"
 	"slices"
 	"sort"
-	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/caerbannogwhite/enchanter"
@@ -191,31 +190,23 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 		}
 
 	case meta.IntType:
-		data := make([]int, len(s.data))
-		for i, v := range s.data {
-			data[i] = int(v)
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, enchanter.SORTED_NONE, floatToInt)
 		return Ints{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   copyMask(s.nullMask),
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.Int64Type:
-		data := make([]int64, len(s.data))
-		for i, v := range s.data {
-			data[i] = int64(v)
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, enchanter.SORTED_NONE, floatToInt64)
 		return Int64s{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   copyMask(s.nullMask),
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -249,31 +240,23 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 		}
 
 	case meta.TimeType:
-		data := make([]time.Time, len(s.data))
-		for i, v := range s.data {
-			data[i] = time.Unix(0, int64(v))
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, enchanter.SORTED_NONE, floatToTime)
 		return Times{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   copyMask(s.nullMask),
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.DurationType:
-		data := make([]time.Duration, len(s.data))
-		for i, v := range s.data {
-			data[i] = time.Duration(v)
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, enchanter.SORTED_NONE, floatToDuration)
 		return Durations{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   copyMask(s.nullMask),
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}

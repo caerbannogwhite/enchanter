@@ -166,16 +166,12 @@ func (s Int64s) Cast(t meta.BaseType) Series {
 		}
 
 	case meta.IntType:
-		data := make([]int, len(s.data))
-		for i, v := range s.data {
-			data[i] = int(v)
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, enchanter.SORTED_NONE, int64ToInt)
 		return Ints{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   copyMask(s.nullMask),
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -230,7 +226,7 @@ func (s Int64s) Cast(t meta.BaseType) Series {
 	case meta.TimeType:
 		data := make([]time.Time, len(s.data))
 		for i, v := range s.data {
-			data[i] = time.Unix(0, v)
+			data[i] = int64ToTime(v)
 		}
 
 		return Times{
