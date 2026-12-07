@@ -16,20 +16,25 @@ import (
 // series it is called on or its arguments, and nothing done to the result
 // later shows in them. These are the exceptions:
 //
-//   - Set and SetNullMask change the series in place, and so does writing to
-//     the slice Data returns. Everything that shares the elements shows the
-//     change. Continue with the series they return: it can have a null mask
-//     the other one does not have.
+//   - Set, SetNullMask and Swap change the series in place. So does writing to
+//     a slice that comes from Data, GetData, PackedNullMask, Strings.Interned
+//     or a method such as Ints.Ints. Everything that shares the elements shows
+//     the change. Continue with the series that Set and SetNullMask return: it
+//     can have a null mask the other one does not have.
 //   - Group, GroupBy, UnGroup, MakeNullable, MakeNonNullable and
 //     Times.SetTimeFormat return a series that shares the elements of the
 //     source.
 //   - Append does not copy a series that was itself made by Append. The two
 //     share the elements they have in common.
 //   - A constructor that is called with makeCopy false uses the slice it is
-//     given. A DataFrame uses the series it is given, and frames made by
-//     Select, AddSeries or Replace share their columns.
+//     given. A DataFrame uses the series it is given. AddSeries, Replace,
+//     Select, SelectAt, SelectMatching, GroupBy and Ungroup return a frame
+//     that shares columns with its source.
 //
 // Copy returns a series that shares nothing.
+//
+// Several goroutines can use a series at the same time. None of them may change
+// it in place, or change a series that shares elements with it.
 type Series interface {
 	// Basic accessors.
 

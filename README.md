@@ -152,7 +152,7 @@ Not implemented (would be added on demand): narrower integers (`Int8/16/32`),
 `Exp`, `Neg`), comparison (`Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`), and boolean
 (`And`, `Or`, `Not`) operators, plus `Coalesce` (fill nulls from another
 series or a scalar), `Filter` (by a `[]bool` / `[]int` or a `Bools` / `Ints`
-series), null-aware `Group` / `SubGroup` and `Sort` / `SortRev`, and `Map`,
+series), null-aware `Group` / `GroupBy` and `Sort` / `SortRev`, and `Map`,
 `Slice`, `TakeIndices`, `Cast`, `Append`.
 
 Operators propagate NA: an operation with an NA operand yields NA, so
@@ -164,8 +164,9 @@ and later changes to the result do not show in them. A few methods work in
 place or share storage. The documentation of `series.Series` lists them.
 
 Several goroutines can use the same `Context`, series and frames at the same
-time. Do not change a setting of the `Context`, or a series in place, while
-other goroutines use it.
+time. Do not change a setting of the `Context` while other goroutines use it. Do
+not change a series in place while they use it or a series that shares elements
+with it.
 
 **DataFrame**
 

@@ -154,7 +154,10 @@ func Test_SeriesTime_Cast(t *testing.T) {
 
 	// Cast to int.
 	resInt := s.Cast(meta.IntType).(Ints)
-	expectedInt := []int{1577836800000000000, 1577923200000000000, 1578009600000000000, 1578096000000000000, 1578182400000000000, 1578268800000000000, 1578355200000000000, 1578441600000000000, 1578528000000000000, 1578614400000000000}
+	expectedInt := make([]int, len(data))
+	for i, v := range data {
+		expectedInt[i] = int(v.UnixNano())
+	}
 
 	if !utils.CheckEqSliceInt(resInt.Data().([]int), expectedInt, nil, "") {
 		t.Errorf("Times.Cast: expected %v, got %v", expectedInt, resInt.Data())
