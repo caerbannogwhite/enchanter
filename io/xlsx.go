@@ -1,11 +1,14 @@
 package io
 
 import (
+	"archive/zip"
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -427,7 +430,26 @@ func writeXlsx(ioData *IoData, writer io.Writer, sheetName string, naText string
 		}
 	}
 
-	return file.Write(writer)
+	parts, err := file.MarshallParts()
+	if err != nil {
+		return err
+	}
+
+	// Excel removes the spaces at the ends of a text without this attribute.
+	const texts = "xl/sharedStrings.xml"
+	parts[texts] = strings.ReplaceAll(parts[texts], "<t>", `<t xml:space="preserve">`)
+
+	archive := zip.NewWriter(writer)
+	for _, name := range slices.Sorted(maps.Keys(parts)) {
+		part, err := archive.Create(name)
+		if err != nil {
+			return err
+		}
+		if _, err := io.WriteString(part, parts[name]); err != nil {
+			return err
+		}
+	}
+	return archive.Close()
 }
 
 // The limits of Excel.

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
 	"os"
@@ -605,6 +606,46 @@ func Test_IoXlsx_WriteEscapedCharacters(t *testing.T) {
 	for i, got := range iod.At(0).(series.Strings).Strings() {
 		if got != texts[i] {
 			t.Fatalf("expected %q, got %q", texts[i], got)
+		}
+	}
+}
+
+// Excel removes the spaces at the ends of a text if the file does not say that they belong
+// to it. The same data gives the same file: the order of its parts was random.
+func Test_IoXlsx_WriteSpaces(t *testing.T) {
+	var files []string
+	for i := 0; i < 10; i++ {
+		path := writtenXlsx(t, series.NewSeriesString([]string{" left", "right ", "\tboth\n", "in the middle"}, nil, false, ctx))
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, string(content))
+	}
+	for _, file := range files[1:] {
+		if file != files[0] {
+			t.Fatal("the same data gave two different files")
+		}
+	}
+
+	archive, err := zip.NewReader(strings.NewReader(files[0]), int64(len(files[0])))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first := archive.File[0].Name; first != "[Content_Types].xml" {
+		t.Errorf("expected [Content_Types].xml as the first part, got %s", first)
+	}
+	part, err := archive.Open("xl/sharedStrings.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	texts, err := io.ReadAll(part)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"> left</t>", ">right </t>", ">&#x9;both&#xA;</t>"} {
+		if want = `<t xml:space="preserve"` + want; !strings.Contains(string(texts), want) {
+			t.Errorf("expected %s, got %s", want, texts)
 		}
 	}
 }
