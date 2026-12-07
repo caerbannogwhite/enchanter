@@ -3,7 +3,11 @@ package io
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/caerbannogwhite/enchanter"
@@ -13,6 +17,14 @@ import (
 	"github.com/tealeg/xlsx"
 )
 
+// XlsxReader reads a sheet of an XLSX file. The types of the columns are found as
+// described for CsvReader.
+//
+// The reader returns the values of the cells, not what a spreadsheet shows: 12.345 in
+// a cell with the format 0.00 is 12.345. A date is a number in the file, and only the
+// format of the cell says that it is a date. It is read as a time, exact to the
+// millisecond. A time of day without a date and a number of hours, such as 36:30 in a
+// cell with the format [h]:mm, are read as text: 36:30:00.
 type XlsxReader struct {
 	path             string
 	sheet            string
@@ -47,6 +59,8 @@ func (r *XlsxReader) SetSheet(sheet string) *XlsxReader {
 	return r
 }
 
+// SetHeader sets the row with the names of the columns. The first row is 0, which is
+// the default. The rows above the header are not read.
 func (r *XlsxReader) SetHeader(header int) *XlsxReader {
 	r.header = header
 	return r
@@ -104,10 +118,11 @@ func (r *XlsxReader) Read() *IoData {
 }
 
 type xlsxRowReader struct {
-	sh    *xlsx.Sheet
-	row   int
-	cols  int
-	cells []*xlsx.Cell
+	sh       *xlsx.Sheet
+	row      int
+	cols     int
+	date1904 bool                  // the days of a date count from 1904, not from 1900
+	kinds    map[string]numberKind // by number format
 }
 
 func (r *xlsxRowReader) Read() ([]string, error) {
@@ -115,13 +130,12 @@ func (r *xlsxRowReader) Read() ([]string, error) {
 		return nil, io.EOF
 	}
 
-	row := r.sh.Row(r.row)
-	r.cells = row.Cells
+	cells := r.sh.Row(r.row).Cells
 	r.row++
 
-	values := make([]string, len(r.cells))
-	for i, cell := range r.cells {
-		values[i] = cell.String()
+	values := make([]string, len(cells))
+	for i, cell := range cells {
+		values[i] = r.text(cell)
 	}
 
 	if len(values) < r.cols {
@@ -146,6 +160,105 @@ func (r *xlsxRowReader) position(cell int) string {
 	return "cell " + xlsx.GetCellIDStringFromCoords(cell, r.row-1)
 }
 
+// text returns the value of a cell in a form that the type guesser can read.
+func (r *xlsxRowReader) text(cell *xlsx.Cell) string {
+	switch cell.Type() {
+	case xlsx.CellTypeBool:
+		return cell.String() // TRUE or FALSE
+	case xlsx.CellTypeNumeric:
+		kind, ok := r.kinds[cell.NumFmt]
+		if !ok {
+			kind = kindOfNumber(cell.NumFmt)
+			r.kinds[cell.NumFmt] = kind
+		}
+		if text := timeText(cell.Value, kind, r.date1904); text != "" {
+			return text
+		}
+		// A float64 does not keep all digits of a whole number.
+		if _, err := strconv.ParseInt(cell.Value, 10, 64); err != nil {
+			text, _ := cell.GeneralNumeric()
+			return text
+		}
+	}
+	return cell.Value
+}
+
+// A numberKind says what the number in a cell stands for. This depends on the number
+// format of the cell.
+type numberKind int
+
+const (
+	plainNumber numberKind = iota
+	dateNumber             // days since 1900 or 1904
+	clockNumber            // a time of day as a part of a day, or a date of which only the time is shown
+	hoursNumber            // days that are shown in hours, minutes or seconds
+)
+
+var (
+	// What a number format shows as it is, and what is between brackets: a color, a
+	// condition or a language, but also hours.
+	formatLiterals = regexp.MustCompile(`"[^"]*("|$)|[\\_*].?|\[[^\]]*(\]|$)`)
+	formatHours    = regexp.MustCompile(`^\[(h+|m+|s+)\]$`)
+)
+
+// kindOfNumber returns what a number with this format stands for.
+func kindOfNumber(format string) numberKind {
+	hours := false
+	format = formatLiterals.ReplaceAllStringFunc(strings.ToLower(format), func(literal string) string {
+		hours = hours || formatHours.MatchString(literal)
+		return ""
+	})
+	// The formats for negative numbers, zero and text can follow.
+	format, _, _ = strings.Cut(format, ";")
+
+	switch {
+	case strings.ContainsAny(format, "yd"):
+		return dateNumber
+	case hours:
+		return hoursNumber
+	case strings.ContainsAny(format, "hs"):
+		return clockNumber
+	case strings.Contains(format, "m"): // a month, because there are no hours or seconds
+		return dateNumber
+	}
+	return plainNumber
+}
+
+// timeText returns the date or the time that a number stands for. It returns an empty
+// text for a plain number, and for a number that is no date.
+func timeText(number string, kind numberKind, date1904 bool) string {
+	days, err := strconv.ParseFloat(number, 64)
+	if err != nil || kind == plainNumber || math.IsNaN(days) || math.Abs(days) > 1e7 {
+		return ""
+	}
+	const msPerDay = 24 * 60 * 60 * 1000
+
+	if kind == hoursNumber || kind == clockNumber && days < 1 {
+		sign := ""
+		if days < 0 {
+			sign, days = "-", -days
+		}
+		ms := int64(math.Round(days * msPerDay))
+		text := fmt.Sprintf("%s%02d:%02d:%02d.%03d", sign, ms/3600_000, ms/60_000%60, ms/1000%60, ms%1000)
+		return strings.TrimRight(strings.TrimRight(text, "0"), ".")
+	}
+
+	first := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+	if date1904 {
+		first = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
+	} else if days >= 1 && days < 60 {
+		days++ // a spreadsheet counts a February 29 in 1900, which did not exist
+	}
+	t := time.UnixMilli(first.UnixMilli() + int64(math.Round(days*msPerDay))).UTC()
+	if t.Year() < 0 || t.Year() > 9999 {
+		return ""
+	}
+	if t.Equal(t.Truncate(24 * time.Hour)) {
+		return t.Format("2006-01-02")
+	}
+	return t.Format("2006-01-02 15:04:05.999")
+}
+
 func readXlsx(
 	path string, sheet string, header, rows int, nullValues bool,
 	guessDataTypeLen int, schema *meta.Schema, ctx *enchanter.Context,
@@ -164,16 +277,20 @@ func readXlsx(
 		rows = sh.MaxRow
 	}
 
+	if header < 0 || header > 0 && header >= sh.MaxRow {
+		return nil, nil, fmt.Errorf("readXlsx: SetHeader(%d): the sheet has %d rows, and the first one is 0", header, sh.MaxRow)
+	}
 	names := make([]string, len(sh.Row(header).Cells))
 	for i, cell := range sh.Row(header).Cells {
 		names[i] = cell.String()
 	}
 
 	xlsxRowReader := &xlsxRowReader{
-		sh:    sh,
-		row:   header + 1,
-		cols:  len(names),
-		cells: nil,
+		sh:       sh,
+		row:      header + 1,
+		cols:     len(names),
+		date1904: wb.Date1904,
+		kinds:    map[string]numberKind{},
 	}
 
 	series, err := readRowData(xlsxRowReader, nullValues, guessDataTypeLen, rows, schema, ctx)

@@ -41,6 +41,11 @@ func (df DataFrame) ToIoData() *encio.IoData {
 
 // CsvReader reads CSV data into a DataFrame. Create one with ReadCsv,
 // configure it with the Set methods, then call Read.
+//
+// Without a schema, the first rows decide the type of each column: Bool, Int64,
+// Float64, Time or String. A date can be 2020-01-31, 01/31/2020, 31/01/2020, 01/31/20
+// or 31/01/20, also with a time. All dates of a column have the same order. When no
+// date shows which one, the month comes before the day.
 type CsvReader struct {
 	reader *encio.CsvReader
 }
@@ -379,6 +384,10 @@ func (w *XptWriter) Write() error {
 
 // XlsxReader reads XLSX data into a DataFrame. Create one with ReadXlsx,
 // configure it with the Set methods, then call Read.
+//
+// The frame has the values of the cells, not what a spreadsheet shows: 12.345 in a
+// cell with the format 0.00 is 12.345. Dates are times, exact to the millisecond. A
+// time of day without a date and a number of hours are text, such as 18:30:00.
 type XlsxReader struct {
 	reader *encio.XlsxReader
 }
@@ -400,6 +409,8 @@ func (r *XlsxReader) SetSheet(sheet string) *XlsxReader {
 	return r
 }
 
+// SetHeader sets the row with the names of the columns. The first row is 0, which is
+// the default. The rows above the header are not read.
 func (r *XlsxReader) SetHeader(header int) *XlsxReader {
 	r.reader = r.reader.SetHeader(header)
 	return r
