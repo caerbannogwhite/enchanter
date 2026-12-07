@@ -85,3 +85,15 @@ func keyColumn(kind string, values []any, cells []int, ctx *enchanter.Context) s
 	}
 	panic("unknown key type " + kind)
 }
+
+// columnsOfEveryType returns a column of every type with the given cells, as in
+// keyColumn. The times have a format of their own. A column of type NA has
+// nulls only.
+func columnsOfEveryType(cells []int, ctx *enchanter.Context) map[string]series.Series {
+	columns := map[string]series.Series{"na": series.NewSeriesNA(len(cells), ctx)}
+	for _, kind := range keyKinds {
+		columns[kind] = keyColumn(kind, keyValues()[kind], cells, ctx)
+	}
+	columns["time"] = columns["time"].(series.Times).SetTimeFormat("02/01/2006")
+	return columns
+}

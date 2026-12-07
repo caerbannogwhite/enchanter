@@ -705,7 +705,7 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 	// The remaining left columns, null where the row exists only in the
 	// right frame.
 	for _, name := range colsDiffA {
-		ser_ := joinGather(df.Col(name), indicesA, df.ctx)
+		ser_ := joinGather(df.Col(name), indicesA)
 		if commonCols[name] {
 			name += "_x"
 		}
@@ -715,7 +715,7 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 	// The remaining right columns, null where the row exists only in the
 	// left frame.
 	for _, name := range colsDiffB {
-		ser_ := joinGather(other.Col(name), indicesB, df.ctx)
+		ser_ := joinGather(other.Col(name), indicesB)
 		if commonCols[name] {
 			name += "_y"
 		}
@@ -725,54 +725,21 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 	return joined
 }
 
-// allNullSeries builds a series of the given type whose elements are all
-// null.
-func allNullSeries(t meta.BaseType, size int, ctx *enchanter.Context) series.Series {
-	mask := make([]bool, size)
-	for i := range mask {
-		mask[i] = true
-	}
-	switch t {
-	case meta.BoolType:
-		return series.NewSeriesBool(make([]bool, size), mask, false, ctx)
-	case meta.IntType:
-		return series.NewSeriesInt(make([]int, size), mask, false, ctx)
-	case meta.Int64Type:
-		return series.NewSeriesInt64(make([]int64, size), mask, false, ctx)
-	case meta.Float64Type:
-		return series.NewSeriesFloat64(make([]float64, size), mask, false, ctx)
-	case meta.StringType:
-		return series.NewSeriesString(make([]string, size), mask, false, ctx)
-	case meta.TimeType:
-		return series.NewSeriesTime(make([]time.Time, size), mask, false, ctx)
-	case meta.DurationType:
-		return series.NewSeriesDuration(make([]time.Duration, size), mask, false, ctx)
-	}
-	return series.NewSeriesError(fmt.Sprintf("allNullSeries: unsupported type %v", t))
-}
-
-// joinGather returns the elements of s at the given indices, in order,
-// where index -1 produces a null element. One null element is put in
-// front of a fresh copy of the series, so index v gathers as v+1 and -1
-// lands on the null.
-func joinGather(s series.Series, indices []int, ctx *enchanter.Context) series.Series {
-	hasNull := false
-	for _, v := range indices {
-		if v == -1 {
-			hasNull = true
-			break
-		}
-	}
-	if !hasNull {
+// joinGather returns the elements of s at the given indices, in order, where
+// index -1 produces a null element. It adds one null behind the elements, and
+// -1 takes that one.
+func joinGather(s series.Series, indices []int) series.Series {
+	if !slices.Contains(indices, -1) {
 		return s.TakeIndices(indices)
 	}
 
-	ext := allNullSeries(s.Type(), 1, ctx).Append(s)
-	safe := make([]int, len(indices))
-	for i, v := range indices {
-		safe[i] = v + 1
+	at := slices.Clone(indices)
+	for i, v := range at {
+		if v == -1 {
+			at[i] = s.Len()
+		}
 	}
-	return ext.TakeIndices(safe)
+	return s.UnGroup().Append(nil).TakeIndices(at)
 }
 
 // Slice returns the rows in the half-open interval [start, end).

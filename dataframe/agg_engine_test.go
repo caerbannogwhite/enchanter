@@ -23,7 +23,7 @@ func TestAggregateSerialSingleKey(t *testing.T) {
 		AddSeries("g", series.NewSeriesString([]string{"b", "a", "b", "a", "b"}, nil, false, ctx)).
 		AddSeries("v", series.NewSeriesFloat64([]float64{1, 10, 2, 20, 3}, nil, false, ctx))
 
-	out := aggregateSerial(df, []series.Series{df.Col("g")}, []aggregator{Sum("v"), Count()}, true)
+	out := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, []aggregator{Sum("v"), Count()}, true)
 	// sorted by key: a then b
 	if got := out.Col("g").(series.Strings).GetAsString(0); got != "a" {
 		t.Fatalf("row0 key = %q, want a (sorted)", got)
@@ -45,12 +45,12 @@ func TestAggregateSerialSkipNullsDefault(t *testing.T) {
 		AddSeries("v", series.NewSeriesFloat64([]float64{1, 0, 3}, []bool{false, true, false}, false, ctx))
 
 	// removeNAs=true (new default): mean of {1,3} = 2
-	out := aggregateSerial(df, []series.Series{df.Col("g")}, []aggregator{Mean("v")}, true)
+	out := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, []aggregator{Mean("v")}, true)
 	if got := f64(t, out, "mean(v)")[0]; got != 2 {
 		t.Fatalf("skip-null mean = %v, want 2", got)
 	}
 	// removeNAs=false: NA-propagated -> NaN
-	out2 := aggregateSerial(df, []series.Series{df.Col("g")}, []aggregator{Mean("v")}, false)
+	out2 := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, []aggregator{Mean("v")}, false)
 	if got := f64(t, out2, "mean(v)")[0]; !math.IsNaN(got) {
 		t.Fatalf("NA-propagated mean = %v, want NaN", got)
 	}
@@ -68,12 +68,12 @@ func TestAggregateSerialSkipNullsDefaultInt64(t *testing.T) {
 		AddSeries("v", series.NewSeriesInt64([]int64{1, 0, 3}, []bool{false, true, false}, false, ctx))
 
 	// removeNAs=true (new default): mean of {1,3} = 2
-	out := aggregateSerial(df, []series.Series{df.Col("g")}, []aggregator{Mean("v")}, true)
+	out := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, []aggregator{Mean("v")}, true)
 	if got := f64(t, out, "mean(v)")[0]; got != 2 {
 		t.Fatalf("skip-null mean = %v, want 2", got)
 	}
 	// removeNAs=false: NA-propagated -> NaN
-	out2 := aggregateSerial(df, []series.Series{df.Col("g")}, []aggregator{Mean("v")}, false)
+	out2 := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, []aggregator{Mean("v")}, false)
 	if got := f64(t, out2, "mean(v)")[0]; !math.IsNaN(got) {
 		t.Fatalf("NA-propagated mean = %v, want NaN", got)
 	}
@@ -84,7 +84,7 @@ func TestAggregateSerialMedianMultiKey(t *testing.T) {
 	df := NewDataFrame(ctx).
 		AddSeries("g", series.NewSeriesString([]string{"a", "a", "a", "a"}, nil, false, ctx)).
 		AddSeries("v", series.NewSeriesFloat64([]float64{1, 2, 3, 4}, nil, false, ctx))
-	out := aggregateSerial(df, []series.Series{df.Col("g")}, []aggregator{Median("v"), Quantile("v", 0.25, WithInterpolation(Higher))}, true)
+	out := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, []aggregator{Median("v"), Quantile("v", 0.25, WithInterpolation(Higher))}, true)
 	if got := f64(t, out, "median(v)")[0]; got != 2.5 {
 		t.Fatalf("median = %v, want 2.5", got)
 	}
@@ -101,7 +101,7 @@ func TestAggregateSerialNAPropagationAllAggregates(t *testing.T) {
 		AddSeries("g", series.NewSeriesString([]string{"a", "a", "a"}, nil, false, ctx)).
 		AddSeries("v", series.NewSeriesFloat64([]float64{1, 0, 3}, []bool{false, true, false}, false, ctx))
 
-	out := aggregateSerial(df, []series.Series{df.Col("g")}, []aggregator{Mean("v"), Median("v")}, false)
+	out := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, []aggregator{Mean("v"), Median("v")}, false)
 	if got := f64(t, out, "mean(v)")[0]; !math.IsNaN(got) {
 		t.Fatalf("NA-propagated mean = %v, want NaN", got)
 	}
@@ -119,7 +119,7 @@ func TestAggregateSerialNullKeysSortLast(t *testing.T) {
 		AddSeries("g", series.NewSeriesString([]string{"b", "", "a", "", "b"}, []bool{false, true, false, true, false}, false, ctx)).
 		AddSeries("v", series.NewSeriesFloat64([]float64{1, 2, 3, 4, 5}, nil, false, ctx))
 
-	out := aggregateSerial(df, []series.Series{df.Col("g")}, []aggregator{Sum("v")}, true)
+	out := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, []aggregator{Sum("v")}, true)
 	g := out.Col("g").(series.Strings)
 	if g.IsNull(0) || g.GetAsString(0) != "a" {
 		t.Fatalf("row0 = %q null=%v, want a", g.GetAsString(0), g.IsNull(0))
@@ -147,7 +147,7 @@ func TestAggregateSerialTwoKeyLexicographic(t *testing.T) {
 		AddSeries("k2", series.NewSeriesString([]string{"y", "y", "x", "x"}, nil, false, ctx)).
 		AddSeries("v", series.NewSeriesFloat64([]float64{1, 2, 3, 4}, nil, false, ctx))
 
-	out := aggregateSerial(df, []series.Series{df.Col("k1"), df.Col("k2")}, []aggregator{Sum("v")}, true)
+	out := aggregateSerial(df.GroupBy("k1", "k2"), []series.Series{df.Col("k1"), df.Col("k2")}, []aggregator{Sum("v")}, true)
 	k1 := out.Col("k1").(series.Strings)
 	k2 := out.Col("k2").(series.Strings)
 	// lexicographic: (a,x),(a,y),(b,x),(b,y)
@@ -179,8 +179,8 @@ func TestAggregateParallelParity(t *testing.T) {
 		AddSeries("v", series.NewSeriesFloat64(vals, nil, false, ctx))
 
 	aggs := []aggregator{Sum("v"), Mean("v"), Min("v"), Max("v"), Std("v"), Count()}
-	ser := aggregateSerial(df, []series.Series{df.Col("g")}, aggs, true)
-	par := aggregate(df, []series.Series{df.Col("g")}, aggs, true)
+	ser := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, aggs, true)
+	par := aggregate(df.GroupBy("g"), []series.Series{df.Col("g")}, aggs, true)
 
 	for _, col := range []string{"sum(v)", "mean(v)", "min(v)", "max(v)", "std(v)"} {
 		s, p := f64(t, ser, col), f64(t, par, col)
@@ -229,8 +229,8 @@ func TestAggregateParallelNAPropagationCrossChunk(t *testing.T) {
 	defer runtime.GOMAXPROCS(oldProcs)
 
 	aggs := []aggregator{Sum("v"), Mean("v"), Median("v"), Count()}
-	ser := aggregateSerial(df, []series.Series{df.Col("g")}, aggs, false)
-	par := aggregate(df, []series.Series{df.Col("g")}, aggs, false)
+	ser := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, aggs, false)
+	par := aggregate(df.GroupBy("g"), []series.Series{df.Col("g")}, aggs, false)
 
 	if ser.NRows() != par.NRows() {
 		t.Fatalf("row count mismatch: serial=%d parallel=%d", ser.NRows(), par.NRows())
@@ -333,8 +333,8 @@ func TestAggregateParallelInt64ValueNAPropagationCrossChunk(t *testing.T) {
 	defer runtime.GOMAXPROCS(oldProcs)
 
 	aggs := []aggregator{Sum("v"), Mean("v"), Median("v"), Count()}
-	ser := aggregateSerial(df, []series.Series{df.Col("g")}, aggs, false)
-	par := aggregate(df, []series.Series{df.Col("g")}, aggs, false)
+	ser := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, aggs, false)
+	par := aggregate(df.GroupBy("g"), []series.Series{df.Col("g")}, aggs, false)
 
 	if ser.NRows() != par.NRows() {
 		t.Fatalf("row count mismatch: serial=%d parallel=%d", ser.NRows(), par.NRows())
@@ -412,7 +412,7 @@ func TestAggregateAnyAll(t *testing.T) {
 	df := NewDataFrame(ctx).
 		AddSeries("g", series.NewSeriesString([]string{"a", "a", "b", "b"}, nil, false, ctx)).
 		AddSeries("b", series.NewSeriesBool([]bool{true, false, true, true}, nil, false, ctx))
-	out := aggregate(df, []series.Series{df.Col("g")}, []aggregator{Any("b"), All("b")}, true)
+	out := aggregate(df.GroupBy("g"), []series.Series{df.Col("g")}, []aggregator{Any("b"), All("b")}, true)
 	anyC := out.Col("any(b)").(series.Bools) // sorted: a, b
 	allC := out.Col("all(b)").(series.Bools)
 	if anyC.Get(0) != true || allC.Get(0) != false || anyC.Get(1) != true || allC.Get(1) != true {
@@ -425,7 +425,7 @@ func TestAggregateAnyAllNAPropagationNull(t *testing.T) {
 	df := NewDataFrame(ctx).
 		AddSeries("g", series.NewSeriesString([]string{"a", "a", "b"}, nil, false, ctx)).
 		AddSeries("b", series.NewSeriesBool([]bool{true, false, true}, []bool{false, true, false}, false, ctx))
-	out := aggregate(df, []series.Series{df.Col("g")}, []aggregator{All("b")}, false)
+	out := aggregate(df.GroupBy("g"), []series.Series{df.Col("g")}, []aggregator{All("b")}, false)
 	allC := out.Col("all(b)").(series.Bools)
 	if !allC.IsNull(0) {
 		t.Fatalf("NA-propagated group a: all(b) should be null")
@@ -487,8 +487,8 @@ func TestAggregateParallelAnyAllCrossChunk(t *testing.T) {
 	defer runtime.GOMAXPROCS(oldProcs)
 
 	aggs := []aggregator{Any("b"), All("b")}
-	ser := aggregateSerial(df, []series.Series{df.Col("g")}, aggs, true)
-	par := aggregate(df, []series.Series{df.Col("g")}, aggs, true)
+	ser := aggregateSerial(df.GroupBy("g"), []series.Series{df.Col("g")}, aggs, true)
+	par := aggregate(df.GroupBy("g"), []series.Series{df.Col("g")}, aggs, true)
 
 	if ser.NRows() != par.NRows() || par.NRows() != 4 {
 		t.Fatalf("row count mismatch: serial=%d parallel=%d, want 4", ser.NRows(), par.NRows())
@@ -563,8 +563,8 @@ func TestAggregateParallelAnyAllCrossChunk(t *testing.T) {
 		AddSeries("b", series.NewSeriesBool(vals, nulls, false, ctx))
 
 	aggsNAProp := []aggregator{Any("b"), All("b")}
-	serNA := aggregateSerial(dfNAProp, []series.Series{dfNAProp.Col("g")}, aggsNAProp, false)
-	parNA := aggregate(dfNAProp, []series.Series{dfNAProp.Col("g")}, aggsNAProp, false)
+	serNA := aggregateSerial(dfNAProp.GroupBy("g"), []series.Series{dfNAProp.Col("g")}, aggsNAProp, false)
+	parNA := aggregate(dfNAProp.GroupBy("g"), []series.Series{dfNAProp.Col("g")}, aggsNAProp, false)
 
 	for _, d := range []DataFrame{serNA, parNA} {
 		idx := findIdx(d, "a")

@@ -4,7 +4,6 @@ import (
 	"math"
 	"runtime"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -652,141 +651,15 @@ func sortGroupOrder(keyCols []series.Series, reps []int) []int {
 	return order
 }
 
-// appendKeyColumns emits one key column per keyCol, one value per group taken
-// from the group's representative row, with the groups laid out in the sorted
-// order. The type switch covers the same key types as the former groupHelper;
-// the representative row's null flag is carried into the emitted column.
+// appendKeyColumns adds the key columns: the keys of every group, taken from its
+// representative row, with the groups in the sorted order.
 func appendKeyColumns(result DataFrame, df DataFrame, keyCols []series.Series, reps, order []int) DataFrame {
-	ctx := df.Context()
-	n := len(order)
-
+	rows := make([]int, len(order))
+	for i, gid := range order {
+		rows[i] = reps[gid]
+	}
 	for k, col := range keyCols {
-		name := keyColumnName(df, col, k)
-
-		var keyNulls []bool
-		if col.IsNullable() {
-			keyNulls = make([]bool, n)
-			for i, gid := range order {
-				keyNulls[i] = col.IsNull(reps[gid])
-			}
-		}
-
-		switch c := col.(type) {
-		case series.Bools:
-			vals := make([]bool, n)
-			for i, gid := range order {
-				vals[i] = c.Bools()[reps[gid]]
-			}
-			result = result.AddSeries(name, series.NewSeriesBool(vals, keyNulls, false, ctx))
-
-		case series.Ints:
-			vals := make([]int, n)
-			for i, gid := range order {
-				vals[i] = c.Ints()[reps[gid]]
-			}
-			result = result.AddSeries(name, series.NewSeriesInt(vals, keyNulls, false, ctx))
-
-		case series.Int64s:
-			vals := make([]int64, n)
-			for i, gid := range order {
-				vals[i] = c.Int64s()[reps[gid]]
-			}
-			result = result.AddSeries(name, series.NewSeriesInt64(vals, keyNulls, false, ctx))
-
-		case series.Float64s:
-			vals := make([]float64, n)
-			for i, gid := range order {
-				vals[i] = c.Float64s()[reps[gid]]
-			}
-			result = result.AddSeries(name, series.NewSeriesFloat64(vals, keyNulls, false, ctx))
-
-		case series.Strings:
-			vals := make([]*string, n)
-			for i, gid := range order {
-				vals[i] = c.Interned()[reps[gid]]
-			}
-			result = result.AddSeries(name, series.NewSeriesStringFromPtrs(vals, keyNulls, false, ctx))
-
-		case series.Times:
-			vals := make([]time.Time, n)
-			for i, gid := range order {
-				vals[i] = c.Times()[reps[gid]]
-			}
-			result = result.AddSeries(name, series.NewSeriesTime(vals, keyNulls, false, ctx))
-
-		case series.Durations:
-			vals := make([]time.Duration, n)
-			for i, gid := range order {
-				vals[i] = c.Durations()[reps[gid]]
-			}
-			result = result.AddSeries(name, series.NewSeriesDuration(vals, keyNulls, false, ctx))
-
-		default:
-			// Unsupported key type: keep names and rows aligned.
-			result = result.AddSeries(name, series.NewSeriesNA(n, ctx))
-		}
+		result = result.AddSeries(df.groupByNames[k], col.TakeIndices(rows))
 	}
-
 	return result
-}
-
-// keyColumnName recovers the dataframe name of a key column. The engine is
-// called with keyCols drawn from df.series (see buildGroupKeyCols), so the
-// column is matched back to its name by the identity of its backing data array.
-// The k-based fallback is defensive: it is unreachable when keyCols come from df.
-func keyColumnName(df DataFrame, col series.Series, k int) string {
-	if p := seriesBackingPtr(col); p != nil {
-		for i, s := range df.series {
-			if seriesBackingPtr(s) == p {
-				return df.names[i]
-			}
-		}
-	}
-	return "key_" + strconv.Itoa(k)
-}
-
-// seriesBackingPtr returns a comparable identity for a series' backing data
-// array (the address of its first element), or nil when the series is empty or
-// of an unrecognized type. Two series that share a backing array (e.g. the
-// stored column and the value returned by df.C) yield equal identities.
-func seriesBackingPtr(s series.Series) any {
-	switch c := s.(type) {
-	case series.Bools:
-		if len(c.Bools()) == 0 {
-			return nil
-		}
-		return &c.Bools()[0]
-	case series.Ints:
-		if len(c.Ints()) == 0 {
-			return nil
-		}
-		return &c.Ints()[0]
-	case series.Int64s:
-		if len(c.Int64s()) == 0 {
-			return nil
-		}
-		return &c.Int64s()[0]
-	case series.Float64s:
-		if len(c.Float64s()) == 0 {
-			return nil
-		}
-		return &c.Float64s()[0]
-	case series.Strings:
-		if len(c.Interned()) == 0 {
-			return nil
-		}
-		return &c.Interned()[0]
-	case series.Times:
-		if len(c.Times()) == 0 {
-			return nil
-		}
-		return &c.Times()[0]
-	case series.Durations:
-		if len(c.Durations()) == 0 {
-			return nil
-		}
-		return &c.Durations()[0]
-	default:
-		return nil
-	}
 }
