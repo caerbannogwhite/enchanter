@@ -1,6 +1,7 @@
 package formatter
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -24,6 +25,22 @@ func Test_StringFormatter_NoValues(t *testing.T) {
 	f.Compute()
 	if f.GetMaxWidth() != 0 {
 		t.Errorf("width: expected 0, got %d", f.GetMaxWidth())
+	}
+}
+
+// A null has the NA text, whatever its value is, and so has a value that is no number. The
+// text is as wide as the column.
+func Test_NumericFormatter_Nulls(t *testing.T) {
+	f := NewNumericFormatter().SetNaText("null")
+	for _, val := range []any{1, int64(1), 1.5, math.Inf(1), math.Inf(-1), math.NaN(), nil} {
+		if got := f.Format(6, val, true); got != "  null" {
+			t.Errorf("%v: expected %q, got %q", val, "  null", got)
+		}
+	}
+	for _, val := range []any{nil, "x", math.NaN()} {
+		if got := f.Format(6, val, false); got != "  null" {
+			t.Errorf("%v: expected %q, got %q", val, "  null", got)
+		}
 	}
 }
 

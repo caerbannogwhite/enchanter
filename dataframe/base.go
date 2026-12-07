@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/formatter"
@@ -942,11 +943,20 @@ func (df DataFrame) Table(params PPrintParams) string {
 	nColsOut := 0
 	actualWidthsSum := 0
 
+	// fit returns the width of column i, given the width of its content. The first
+	// column is always in the table, so it must not be wider than the table.
+	fit := func(i, width int) int {
+		if i == 0 {
+			width = min(width, params.width-3)
+		}
+		return max(width, len(df.series[i].Type().String()))
+	}
+
 	widths := make([]int, df.NCols())
 	for i, name := range df.names {
-		widths[i] = max(len(df.series[i].Type().String()), len(name))
+		widths[i] = fit(i, utf8.RuneCountInString(name))
 		actualWidthsSum += widths[i] + 3
-		if actualWidthsSum > params.width {
+		if i > 0 && actualWidthsSum > params.width {
 			break
 		}
 		nColsOut++
@@ -966,9 +976,12 @@ func (df DataFrame) Table(params PPrintParams) string {
 	}
 	tailStart := df.NRows() - nRowsTail
 
-	// cell returns an element as its formatter takes it: a number as it is, and
-	// everything else as text.
+	// cell returns an element as its formatter takes it: a number as it is, nil for a
+	// null, and everything else as text.
 	cell := func(s series.Series, i int) any {
+		if s.IsNull(i) {
+			return nil
+		}
 		switch s.Type() {
 		case meta.IntType, meta.Int64Type, meta.Float64Type:
 			return s.Get(i)
@@ -979,22 +992,16 @@ func (df DataFrame) Table(params PPrintParams) string {
 	formatters := make([]formatter.Formatter, nColsOut)
 	for j, s := range df.series[:nColsOut] {
 		switch s.Type() {
-		// Integer columns print whole numbers; the adaptive decimal digits
-		// are for floats.
-		case meta.IntType, meta.Int64Type:
-			formatters[j] = formatter.NewNumericFormatter().
-				SetUseLipGloss(params.useLipGloss).
-				SetNaText(df.ctx.GetNaText()).
-				SetTruncateOutput(true).
-				SetDecimalDigits(0)
-		case meta.Float64Type:
+		case meta.IntType, meta.Int64Type, meta.Float64Type:
 			formatters[j] = formatter.NewNumericFormatter().
 				SetUseLipGloss(params.useLipGloss).
 				SetNaText(df.ctx.GetNaText()).
 				SetTruncateOutput(true)
 		default:
 			formatters[j] = formatter.NewStringFormatter().
-				SetUseLipGloss(params.useLipGloss)
+				SetUseLipGloss(params.useLipGloss).
+				SetNaText(df.ctx.GetNaText()).
+				SetTruncateOutput(s.Type() == meta.StringType)
 		}
 
 		for i := 0; i < nRowsOut; i++ {
@@ -1011,9 +1018,9 @@ func (df DataFrame) Table(params PPrintParams) string {
 	nColsOut = 0
 	for i, f := range formatters {
 		f.Compute()
-		widths[i] = max(f.GetMaxWidth(), widths[i])
+		widths[i] = fit(i, max(f.GetMaxWidth(), widths[i]))
 		actualWidthsSum += widths[i] + 3
-		if actualWidthsSum > params.width {
+		if i > 0 && actualWidthsSum > params.width {
 			break
 		}
 		nColsOut++

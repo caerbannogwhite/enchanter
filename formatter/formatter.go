@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/utils"
@@ -15,6 +17,7 @@ import (
 type Formatter interface {
 	Compute()
 	GetMaxWidth() int
+	// Push adds a value that the formatter has to consider. nil is a null.
 	Push(val any)
 	Format(width int, val any, isNa bool) string
 }
@@ -30,9 +33,12 @@ const (
 	defaultInfText             = enchanter.INF_TEXT
 )
 
+// NumericFormatter formats numbers. The floats of a column have the same number of decimal
+// digits. Whole numbers have all their digits.
 type NumericFormatter struct {
 	maxWidth            int       // Maximum width required to print the number.
-	values              []float64 // The values to print.
+	otherWidth          int       // The width of the nulls and the whole numbers.
+	values              []float64 // The floats to print.
 	decimalDigits       int       // The number of digits to print after the decimal point.
 	threshold           int       // The number of digits to print before the decimal point.
 	scientificThreshold int       // The number of digits to print before switching to scientific notation.
@@ -131,7 +137,7 @@ func (f *NumericFormatter) SetTruncateOutput(truncateOutput bool) *NumericFormat
 }
 
 func (f *NumericFormatter) Compute() {
-	f.maxWidth = 0
+	f.maxWidth = f.otherWidth
 
 	useLipGloss := f.useLipGloss
 	truncateOutput := f.truncateOutput
@@ -154,15 +160,10 @@ func (f *NumericFormatter) GetMaxWidth() int {
 }
 
 func (f *NumericFormatter) Push(val any) {
-	var num float64
-	switch val.(type) {
-	case int:
-		num = float64(val.(int))
-	case int64:
-		num = float64(val.(int64))
-	case float64:
-		num = val.(float64)
-	default:
+	num, ok := val.(float64)
+	if !ok {
+		text, _ := f.notFloat(val)
+		f.otherWidth = max(f.otherWidth, utf8.RuneCountInString(text))
 		return
 	}
 
@@ -217,17 +218,25 @@ func (f *NumericFormatter) Push(val any) {
 	}
 }
 
-func (f *NumericFormatter) Format(width int, val any, isNa bool) string {
-	var num float64
-	switch val.(type) {
+// notFloat returns the text and the style of a value that is not a float.
+func (f *NumericFormatter) notFloat(val any) (string, lipgloss.Style) {
+	switch val := val.(type) {
 	case int:
-		num = float64(val.(int))
+		return strconv.Itoa(val), f.styleNum
 	case int64:
-		num = float64(val.(int64))
-	case float64:
-		num = val.(float64)
-	default:
-		return f.naText
+		return strconv.FormatInt(val, 10), f.styleNum
+	}
+	return f.naText, f.styleNa
+}
+
+func (f *NumericFormatter) Format(width int, val any, isNa bool) string {
+	if isNa {
+		val = nil
+	}
+	num, ok := val.(float64)
+	if !ok {
+		text, style := f.notFloat(val)
+		return f.render(width, text, style)
 	}
 
 	if math.IsInf(num, -1) {
@@ -236,7 +245,7 @@ func (f *NumericFormatter) Format(width int, val any, isNa bool) string {
 	if math.IsInf(num, 1) {
 		return f.render(width, f.infText, f.styleNum)
 	}
-	if math.IsNaN(num) || isNa {
+	if math.IsNaN(num) {
 		return f.render(width, f.naText, f.styleNa)
 	}
 
@@ -303,9 +312,12 @@ func sigAndExp(num float64) (float64, int) {
 }
 
 type StringFormatter struct {
-	useLipGloss bool
-	maxWidth    int
-	lengths     []int
+	useLipGloss    bool
+	truncateOutput bool
+	naText         string
+	naWidth        int // The width of the nulls.
+	maxWidth       int
+	lengths        []int
 
 	styleString lipgloss.Style
 	styleNa     lipgloss.Style
@@ -313,11 +325,24 @@ type StringFormatter struct {
 
 func NewStringFormatter() *StringFormatter {
 	return &StringFormatter{
-		useLipGloss: false,
-		lengths:     make([]int, 0),
-		styleString: lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#98AFC7")),
-		styleNa:     lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#c00020")),
+		useLipGloss:    false,
+		truncateOutput: true,
+		naText:         defaultNaText,
+		lengths:        make([]int, 0),
+		styleString:    lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#98AFC7")),
+		styleNa:        lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#c00020")),
 	}
+}
+
+func (f *StringFormatter) SetNaText(naText string) *StringFormatter {
+	f.naText = naText
+	return f
+}
+
+// SetTruncateOutput sets if the longest texts can be cut. The default is true.
+func (f *StringFormatter) SetTruncateOutput(truncateOutput bool) *StringFormatter {
+	f.truncateOutput = truncateOutput
+	return f
 }
 
 func (f *StringFormatter) SetUseLipGloss(useLipGloss bool) *StringFormatter {
@@ -326,15 +351,19 @@ func (f *StringFormatter) SetUseLipGloss(useLipGloss bool) *StringFormatter {
 }
 
 // Compute sets the column width to the 80th-percentile string length, so a
-// few long outliers get truncated instead of widening the whole column.
+// few long outliers get truncated instead of widening the whole column. When
+// the output must not be truncated, it is the length of the longest string.
 func (f *StringFormatter) Compute() {
+	f.maxWidth = f.naWidth
 	if len(f.lengths) == 0 {
-		f.maxWidth = 0
 		return
 	}
 	sort.IntSlice(f.lengths).Sort()
-	idx := max(int(math.Floor(0.8*float64(len(f.lengths))))-1, 0)
-	f.maxWidth = f.lengths[idx]
+	idx := len(f.lengths) - 1
+	if f.truncateOutput {
+		idx = max(int(math.Floor(0.8*float64(len(f.lengths))))-1, 0)
+	}
+	f.maxWidth = max(f.maxWidth, f.lengths[idx])
 }
 
 func (f *StringFormatter) GetMaxWidth() int {
@@ -343,23 +372,22 @@ func (f *StringFormatter) GetMaxWidth() int {
 
 func (f *StringFormatter) Push(val any) {
 	if s, ok := val.(string); ok {
-		f.lengths = append(f.lengths, len(toPrintable(s)))
+		f.lengths = append(f.lengths, utf8.RuneCountInString(toPrintable(s)))
+	} else {
+		f.naWidth = utf8.RuneCountInString(f.naText)
 	}
 }
 
 func (f *StringFormatter) Format(width int, val any, isNa bool) string {
+	text, style := f.naText, f.styleNa
 	if s, ok := val.(string); ok && !isNa {
-		s = toPrintable(s)
-		if f.useLipGloss {
-			return f.styleString.Render(fmt.Sprintf("%-*s", width, utils.Truncate(s, width)))
-		} else {
-			return fmt.Sprintf("%-*s", width, utils.Truncate(s, width))
-		}
+		text, style = toPrintable(s), f.styleString
 	}
+	text = fmt.Sprintf("%-*s", width, utils.Truncate(text, width))
 	if f.useLipGloss {
-		return f.styleNa.Render(fmt.Sprintf("%-*s", width, utils.Truncate(enchanter.NA_TEXT, width)))
+		return style.Render(text)
 	}
-	return fmt.Sprintf("%-*s", width, utils.Truncate(enchanter.NA_TEXT, width))
+	return text
 }
 
 func toPrintable(s string) string {
