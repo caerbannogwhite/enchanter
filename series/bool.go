@@ -263,55 +263,9 @@ func (s Bools) Group() Series {
 }
 
 func (s Bools) GroupBy(partition SeriesPartition) Series {
-	// collect all keys
-	otherIndeces := partition.GetMap()
-	keys := make([]int64, len(otherIndeces))
-	i := 0
-	for k := range otherIndeces {
-		keys[i] = k
-		i++
+	s.partition = &SeriesBoolPartition{
+		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) bool { return s.data[i] }),
 	}
-
-	// Define the worker callback
-	worker := func(threadNum, start, end int, map_ map[int64][]int) {
-		var newHash int64
-		for _, h := range keys[start:end] { // keys is defined outside the function
-			for _, index := range otherIndeces[h] { // otherIndeces is defined outside the function
-				if s.data[index] {
-					newHash = (1 + enchanter.HASH_MAGIC_NUMBER) + (h << 13) + (h >> 4)
-				} else {
-					newHash = enchanter.HASH_MAGIC_NUMBER + (h << 13) + (h >> 4)
-				}
-				map_[newHash] = append(map_[newHash], index)
-			}
-		}
-	}
-
-	// Define the worker callback for nulls
-	workerNulls := func(threadNum, start, end int, map_ map[int64][]int, nulls *[]int) {
-		var newHash int64
-		for _, h := range keys[start:end] { // keys is defined outside the function
-			for _, index := range otherIndeces[h] { // otherIndeces is defined outside the function
-				if s.IsNull(index) {
-					newHash = enchanter.HASH_MAGIC_NUMBER_NULL + (h << 13) + (h >> 4)
-				} else if s.data[index] {
-					newHash = (1 + enchanter.HASH_MAGIC_NUMBER) + (h << 13) + (h >> 4)
-				} else {
-					newHash = enchanter.HASH_MAGIC_NUMBER + (h << 13) + (h >> 4)
-				}
-				map_[newHash] = append(map_[newHash], index)
-			}
-		}
-	}
-
-	newPartition := SeriesBoolPartition{
-		partition: seriesGroupBy(
-			enchanter.THREADS_NUMBER, enchanter.MINIMUM_PARALLEL_SIZE_1, len(keys), s.HasNull(),
-			worker, workerNulls),
-	}
-
-	s.partition = &newPartition
-
 	return s
 }
 

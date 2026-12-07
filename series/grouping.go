@@ -275,3 +275,35 @@ func seriesNullKey(map_ map[int64][]int, seed int64) int64 {
 	}
 	return seed
 }
+
+// splitGroups divides every group of the given partition by the value of its
+// rows: two rows stay together when they were together and their values are
+// equal. Nulls equal nulls.
+//
+// The group and the value are compared as they are. Folding them into one
+// int64 hash would merge groups, because different pairs can share a hash.
+func splitGroups[K comparable](groups map[int64][]int, isNull func(i int) bool, value func(i int) K) map[int64][]int {
+	type key struct {
+		group int64
+		null  bool
+		value K
+	}
+
+	numbers := make(map[key]int64)
+	split := make(map[int64][]int)
+	for group, rows := range groups {
+		for _, i := range rows {
+			k := key{group: group, null: isNull(i)}
+			if !k.null {
+				k.value = value(i)
+			}
+			n, ok := numbers[k]
+			if !ok {
+				n = int64(len(numbers))
+				numbers[k] = n
+			}
+			split[n] = append(split[n], i)
+		}
+	}
+	return split
+}

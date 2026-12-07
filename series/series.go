@@ -95,6 +95,9 @@ type Series interface {
 
 	// Group the elements in the series.
 	Group() Series
+	// GroupBy splits every group of gp by the values of the series: two rows
+	// are together when they are together in gp and have equal values here.
+	// The keys of the resulting map only tell the groups apart.
 	GroupBy(gp SeriesPartition) Series
 	UnGroup() Series
 
