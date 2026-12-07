@@ -493,14 +493,14 @@ func (s Ints) Mod(other any) Series {
 			resultSize := o.Len()
 			result := make([]float64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
-			result[0] = math.Mod(float64(s.data[0]), float64(o.data[0]))
+			result[0] = intMod(int64(s.data[0]), int64(o.data[0]))
 			return Float64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]float64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = math.Mod(float64(s.data[0]), float64(o.data[i]))
+				result[i] = intMod(int64(s.data[0]), int64(o.data[i]))
 			}
 			return Float64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case o.Len() == 1:
@@ -508,7 +508,7 @@ func (s Ints) Mod(other any) Series {
 			result := make([]float64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, true, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = math.Mod(float64(s.data[i]), float64(o.data[0]))
+				result[i] = intMod(int64(s.data[i]), int64(o.data[0]))
 			}
 			return Float64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == o.Len():
@@ -516,7 +516,7 @@ func (s Ints) Mod(other any) Series {
 			result := make([]float64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = math.Mod(float64(s.data[i]), float64(o.data[i]))
+				result[i] = intMod(int64(s.data[i]), int64(o.data[i]))
 			}
 			return Float64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		}
@@ -527,14 +527,14 @@ func (s Ints) Mod(other any) Series {
 			resultSize := o.Len()
 			result := make([]float64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
-			result[0] = math.Mod(float64(s.data[0]), float64(o.data[0]))
+			result[0] = intMod(int64(s.data[0]), int64(o.data[0]))
 			return Float64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]float64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = math.Mod(float64(s.data[0]), float64(o.data[i]))
+				result[i] = intMod(int64(s.data[0]), int64(o.data[i]))
 			}
 			return Float64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case o.Len() == 1:
@@ -542,7 +542,7 @@ func (s Ints) Mod(other any) Series {
 			result := make([]float64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, true, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = math.Mod(float64(s.data[i]), float64(o.data[0]))
+				result[i] = intMod(int64(s.data[i]), int64(o.data[0]))
 			}
 			return Float64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == o.Len():
@@ -550,7 +550,7 @@ func (s Ints) Mod(other any) Series {
 			result := make([]float64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = math.Mod(float64(s.data[i]), float64(o.data[i]))
+				result[i] = intMod(int64(s.data[i]), int64(o.data[i]))
 			}
 			return Float64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		}
@@ -631,22 +631,22 @@ func (s Ints) Exp(other any) Series {
 			resultSize := o.Len()
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
-			b2 := float64(0)
+			b2 := int64(0)
 			if o.data[0] {
 				b2 = 1
 			}
-			result[0] = int64(math.Pow(float64(s.data[0]), b2))
+			result[0] = intPow(int64(s.data[0]), b2)
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				b2 := float64(0)
+				b2 := int64(0)
 				if o.data[i] {
 					b2 = 1
 				}
-				result[i] = int64(math.Pow(float64(s.data[0]), b2))
+				result[i] = intPow(int64(s.data[0]), b2)
 			}
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case o.Len() == 1:
@@ -654,11 +654,11 @@ func (s Ints) Exp(other any) Series {
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, true, resultSize)
 			for i := 0; i < resultSize; i++ {
-				b2 := float64(0)
+				b2 := int64(0)
 				if o.data[0] {
 					b2 = 1
 				}
-				result[i] = int64(math.Pow(float64(s.data[i]), b2))
+				result[i] = intPow(int64(s.data[i]), b2)
 			}
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == o.Len():
@@ -666,11 +666,11 @@ func (s Ints) Exp(other any) Series {
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				b2 := float64(0)
+				b2 := int64(0)
 				if o.data[i] {
 					b2 = 1
 				}
-				result[i] = int64(math.Pow(float64(s.data[i]), b2))
+				result[i] = intPow(int64(s.data[i]), b2)
 			}
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		}
@@ -681,14 +681,14 @@ func (s Ints) Exp(other any) Series {
 			resultSize := o.Len()
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
-			result[0] = int64(math.Pow(float64(s.data[0]), float64(o.data[0])))
+			result[0] = intPow(int64(s.data[0]), int64(o.data[0]))
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = int64(math.Pow(float64(s.data[0]), float64(o.data[i])))
+				result[i] = intPow(int64(s.data[0]), int64(o.data[i]))
 			}
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case o.Len() == 1:
@@ -696,7 +696,7 @@ func (s Ints) Exp(other any) Series {
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, true, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = int64(math.Pow(float64(s.data[i]), float64(o.data[0])))
+				result[i] = intPow(int64(s.data[i]), int64(o.data[0]))
 			}
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == o.Len():
@@ -704,7 +704,7 @@ func (s Ints) Exp(other any) Series {
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = int64(math.Pow(float64(s.data[i]), float64(o.data[i])))
+				result[i] = intPow(int64(s.data[i]), int64(o.data[i]))
 			}
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		}
@@ -715,14 +715,14 @@ func (s Ints) Exp(other any) Series {
 			resultSize := o.Len()
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
-			result[0] = int64(math.Pow(float64(s.data[0]), float64(o.data[0])))
+			result[0] = intPow(int64(s.data[0]), int64(o.data[0]))
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = int64(math.Pow(float64(s.data[0]), float64(o.data[i])))
+				result[i] = intPow(int64(s.data[0]), int64(o.data[i]))
 			}
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case o.Len() == 1:
@@ -730,7 +730,7 @@ func (s Ints) Exp(other any) Series {
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, true, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = int64(math.Pow(float64(s.data[i]), float64(o.data[0])))
+				result[i] = intPow(int64(s.data[i]), int64(o.data[0]))
 			}
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == o.Len():
@@ -738,7 +738,7 @@ func (s Ints) Exp(other any) Series {
 			result := make([]int64, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = int64(math.Pow(float64(s.data[i]), float64(o.data[i])))
+				result[i] = intPow(int64(s.data[i]), int64(o.data[i]))
 			}
 			return Int64s{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		}

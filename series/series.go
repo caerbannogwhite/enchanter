@@ -180,7 +180,12 @@ type Series interface {
 	// Arithmetic operations.
 	Mul(other any) Series
 	Div(other any) Series
+	// Mod returns the remainder of a division, which has the sign of the first number.
+	// It is NaN when the second number is 0.
 	Mod(other any) Series
+	// Exp returns the series to the power of other. For two whole numbers the result is
+	// a whole number: the digits after the point are cut off, and a result that does not
+	// fit in an int64 is the smallest int64.
 	Exp(other any) Series
 	Add(other any) Series
 	Sub(other any) Series
