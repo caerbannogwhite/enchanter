@@ -1,10 +1,13 @@
 package io
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +63,132 @@ func Test_IoCsv_InvalidQuotingLeavesFileUntouched(t *testing.T) {
 	if string(got) != original {
 		t.Fatalf("file was modified despite the error:\n got %q\nwant %q", got, original)
 	}
+}
+
+// limitedWriter has space for a number of bytes, like a disk that is almost full.
+type limitedWriter struct{ space int }
+
+var errNoSpace = errors.New("no space left on device")
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	if n := w.space; n < len(p) {
+		w.space = 0
+		return n, errNoSpace
+	}
+	w.space -= len(p)
+	return len(p), nil
+}
+
+// When a part of the file is not written, Write returns an error, whichever part it
+// is. The Parquet library does not return the errors of the end of the file. A file
+// that nobody can read was reported as a success.
+func Test_IoWriters_NoSpace(t *testing.T) {
+	for _, rows := range []int{3, 3000} { // less and more than a buffer can hold
+		ints, texts := make([]int64, rows), make([]string, rows)
+		for i := range ints {
+			ints[i] = int64(i * i * 7919)
+			texts[i] = strconv.Itoa(i * 104729 % 65537)
+		}
+		iod := NewIoData(ctx)
+		iod.AddSeries(series.NewSeriesInt64(ints, nil, false, ctx), SeriesMeta{Name: "ints"})
+		iod.AddSeries(series.NewSeriesString(texts, nil, false, ctx), SeriesMeta{Name: "texts"})
+		rec, err := iod.arrowRecord()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rec.Release()
+
+		for name, write := range map[string]func(w io.Writer) error{
+			"csv":      func(w io.Writer) error { return iod.ToCsv().SetWriter(w).Write() },
+			"json":     func(w io.Writer) error { return iod.ToJson().SetWriter(w).Write() },
+			"xpt":      func(w io.Writer) error { return iod.ToXpt().SetWriter(w).Write() },
+			"xlsx":     func(w io.Writer) error { return iod.ToXlsx().SetWriter(w).Write() },
+			"html":     func(w io.Writer) error { return iod.ToHtml().SetWriter(w).Write() },
+			"markdown": func(w io.Writer) error { return iod.ToMarkdown().SetWriter(w).Write() },
+			// These two only have SetPath. Test_IoWriters_FullDevice has the path.
+			"parquet": func(w io.Writer) error {
+				return writeOutput("", "", w, func(out io.Writer) error { return writeRecordAsParquet(rec, out) })
+			},
+			"arrow": func(w io.Writer) error {
+				return writeOutput("", "", w, func(out io.Writer) error { return writeRecordAsArrowIPC(rec, ctx.Allocator, out) })
+			},
+		} {
+			var all bytes.Buffer
+			if err := write(&all); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			size := all.Len()
+			if name == "xlsx" {
+				size -= 100 // the size of a ZIP file depends on the order of its parts
+			}
+			for space := 0; space < size; space += 1 + size/20 {
+				if err := write(&limitedWriter{space}); !errors.Is(err, errNoSpace) {
+					t.Errorf("%s, %d rows, space for %d of %d bytes: expected the error of the output, got %v", name, rows, space, size, err)
+					break
+				}
+			}
+			if err := write(&limitedWriter{size - 1}); !errors.Is(err, errNoSpace) {
+				t.Errorf("%s, %d rows, one byte does not fit: expected the error of the output, got %v", name, rows, err)
+			}
+		}
+	}
+}
+
+// The same with a path. /dev/full is a file of Linux that is always full.
+func Test_IoWriters_FullDevice(t *testing.T) {
+	const path = "/dev/full"
+	if _, err := os.Stat(path); err != nil {
+		t.Skip(err)
+	}
+	for name, write := range pathWriters {
+		if err := write(oneCellIoData(), path); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+// A writer without a path and without a writer is an error.
+func Test_IoWriters_NoOutput(t *testing.T) {
+	for name, write := range pathWriters {
+		if err := write(oneCellIoData(), ""); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+// failingCloser takes all data, and fails when it is closed.
+type failingCloser struct {
+	bytes.Buffer
+	err error
+}
+
+func (f *failingCloser) Close() error { return f.err }
+
+// Some file systems report a problem only when the file is closed.
+func Test_IoWriters_CloseError(t *testing.T) {
+	text := func(out io.Writer) error { _, err := io.WriteString(out, "text"); return err }
+	file := &failingCloser{err: errNoSpace}
+	if err := writeAndClose(file, text); err != errNoSpace || file.String() != "text" {
+		t.Errorf("expected the text and the error of Close, got %q and %v", file.String(), err)
+	}
+
+	// The first error counts.
+	want := errors.New("first")
+	if err := writeAndClose(file, func(io.Writer) error { return want }); err != want {
+		t.Errorf("expected the error of the write function, got %v", err)
+	}
+}
+
+// pathWriters has the writers of all formats.
+var pathWriters = map[string]func(iod *IoData, path string) error{
+	"csv":      func(iod *IoData, p string) error { return iod.ToCsv().SetPath(p).Write() },
+	"json":     func(iod *IoData, p string) error { return iod.ToJson().SetPath(p).Write() },
+	"xpt":      func(iod *IoData, p string) error { return iod.ToXpt().SetPath(p).Write() },
+	"xlsx":     func(iod *IoData, p string) error { return iod.ToXlsx().SetPath(p).SetSheet("s").Write() },
+	"html":     func(iod *IoData, p string) error { return iod.ToHtml().SetPath(p).Write() },
+	"markdown": func(iod *IoData, p string) error { return iod.ToMarkdown().SetPath(p).Write() },
+	"parquet":  func(iod *IoData, p string) error { return iod.ToParquet().SetPath(p).Write() },
+	"arrow":    func(iod *IoData, p string) error { return iod.ToArrowIPC().SetPath(p).Write() },
 }
 
 // Every writer that takes a path must truncate: writing a small dataset over a
@@ -120,16 +249,7 @@ func Test_IoWriters_RefuseDataWithAnError(t *testing.T) {
 	want := errors.New("column not found")
 	const original = "previous contents"
 
-	for name, write := range map[string]func(iod *IoData, path string) error{
-		"csv":      func(iod *IoData, p string) error { return iod.ToCsv().SetPath(p).Write() },
-		"json":     func(iod *IoData, p string) error { return iod.ToJson().SetPath(p).Write() },
-		"xpt":      func(iod *IoData, p string) error { return iod.ToXpt().SetPath(p).Write() },
-		"xlsx":     func(iod *IoData, p string) error { return iod.ToXlsx().SetPath(p).SetSheet("s").Write() },
-		"html":     func(iod *IoData, p string) error { return iod.ToHtml().SetPath(p).Write() },
-		"markdown": func(iod *IoData, p string) error { return iod.ToMarkdown().SetPath(p).Write() },
-		"parquet":  func(iod *IoData, p string) error { return iod.ToParquet().SetPath(p).Write() },
-		"arrow":    func(iod *IoData, p string) error { return iod.ToArrowIPC().SetPath(p).Write() },
-	} {
+	for name, write := range pathWriters {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "keep")
 			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
@@ -159,11 +279,6 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 	const original = "previous contents"
 	const latin1 = "caf\xe9" // the last byte is not valid UTF-8
 
-	writers := map[string]func(iod *IoData, path string) error{
-		"json":    func(iod *IoData, p string) error { return iod.ToJson().SetPath(p).Write() },
-		"parquet": func(iod *IoData, p string) error { return iod.ToParquet().SetPath(p).Write() },
-		"arrow":   func(iod *IoData, p string) error { return iod.ToArrowIPC().SetPath(p).Write() },
-	}
 	good := series.NewSeriesInt64([]int64{1, 2, 3}, nil, false, ctx)
 	text := func(texts ...string) series.Series { return series.NewSeriesString(texts, nil, false, ctx) }
 	times := func(year int) series.Series {
@@ -201,7 +316,7 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 			iod := NewIoData(ctx)
 			iod.AddSeries(good, SeriesMeta{Name: "good"})
 			iod.AddSeries(c.column, SeriesMeta{Name: c.name})
-			err := writers[c.format](iod, path)
+			err := pathWriters[c.format](iod, path)
 			if err == nil {
 				t.Error("expected an error")
 			}

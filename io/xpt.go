@@ -175,7 +175,7 @@ func (w *XptWriter) SetIoData(ioData *IoData) *XptWriter {
 
 // Write writes the data. The content is built in memory first, so a file is not
 // replaced when the data does not fit the format.
-func (w *XptWriter) Write() (err error) {
+func (w *XptWriter) Write() error {
 	if w.ioData == nil {
 		return fmt.Errorf("XptWriter: no ioData specified")
 	}
@@ -185,6 +185,7 @@ func (w *XptWriter) Write() (err error) {
 	}
 
 	var content bytes.Buffer
+	var err error
 	switch w.version {
 	case XPT_VERSION_5, XPT_VERSION_6:
 		err = w.writeXptV56()
@@ -197,25 +198,10 @@ func (w *XptWriter) Write() (err error) {
 		return err
 	}
 
-	if w.path != "" {
-		file, openErr := os.Create(w.path)
-		if openErr != nil {
-			return fmt.Errorf("XptWriter: %w", openErr)
-		}
-		defer func() {
-			if cerr := file.Close(); err == nil {
-				err = cerr
-			}
-		}()
-		w.writer = file
-	}
-
-	if w.writer == nil {
-		return fmt.Errorf("XptWriter: no writer specified")
-	}
-
-	_, err = content.WriteTo(w.writer)
-	return err
+	return writeOutput("XptWriter", w.path, w.writer, func(out io.Writer) error {
+		_, err := content.WriteTo(out)
+		return err
+	})
 }
 
 const (

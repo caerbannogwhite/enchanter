@@ -344,7 +344,7 @@ func (w *CsvWriter) SetIoData(ioData *IoData) *CsvWriter {
 	return w
 }
 
-func (w *CsvWriter) Write() (err error) {
+func (w *CsvWriter) Write() error {
 	if w.ioData == nil {
 		return fmt.Errorf("CsvWriter: no ioData specified")
 	}
@@ -379,30 +379,7 @@ func (w *CsvWriter) Write() (err error) {
 		return fmt.Errorf("CsvWriter: invalid quoting type")
 	}
 
-	if w.path != "" {
-		// os.Create is exactly O_CREATE|O_WRONLY|O_TRUNC; see #22, which fixed
-		// the missing truncation here first.
-		file, openErr := os.Create(w.path)
-		if openErr != nil {
-			return openErr
-		}
-		defer func() {
-			// A close error can surface writes that the filesystem only
-			// completed at close time (network filesystems, delayed
-			// allocation), so it must not be discarded when the write itself
-			// reported success.
-			if cerr := file.Close(); err == nil {
-				err = cerr
-			}
-		}()
-		w.writer = file
-	}
-
-	if w.writer == nil {
-		return fmt.Errorf("CsvWriter: no writer specified")
-	}
-
-	return w.writeCsv()
+	return writeOutput("CsvWriter", w.path, w.writer, w.writeCsv)
 }
 
 // csvWriteBuf buffers CSV output and remembers the first write error.
@@ -445,8 +422,8 @@ func (b *csvWriteBuf) flush() error {
 	return b.w.Flush()
 }
 
-func (w *CsvWriter) writeCsv() error {
-	buf := newCsvWriteBuf(w.writer)
+func (w *CsvWriter) writeCsv(out io.Writer) error {
+	buf := newCsvWriteBuf(out)
 
 	// Text with one of these bytes in it cannot be read without quotes.
 	var special [256]bool

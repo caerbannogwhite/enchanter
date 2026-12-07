@@ -151,58 +151,20 @@ func (w *ParquetWriter) Write() error {
 		return w.iod.Error
 	}
 
-	if err := w.iod.checkUtf8(); err != nil {
+	rec, err := w.iod.arrowRecord()
+	if err != nil {
 		return fmt.Errorf("ParquetWriter.Write: %w", err)
 	}
-
-	// Build Arrow schema and columns
-	fields := make([]arrow.Field, len(w.iod.Series))
-	cols := make([]arrow.Array, len(w.iod.Series))
-	var nrows int64 = 0
-	if len(w.iod.Series) > 0 {
-		nrows = int64(w.iod.Series[0].Len())
-	}
-
-	for i, s := range w.iod.Series {
-		name := w.iod.nameAt(i)
-
-		arr := s.ArrowArray()
-		if arr == nil {
-			return fmt.Errorf("ParquetWriter.Write: column %d (%q) returned nil Arrow array", i, name)
-		}
-
-		fields[i] = arrow.Field{
-			Name:     name,
-			Type:     arr.DataType(),
-			Nullable: s.IsNullable(),
-		}
-		cols[i] = arr
-	}
-
-	schema := arrow.NewSchema(fields, nil)
-	rec := makeRecord(schema, cols, nrows)
 	defer rec.Release()
-	// makeRecord retains the columns; drop our references so rec.Release()
-	// frees everything.
-	for _, c := range cols {
-		c.Release()
-	}
 
-	for _, field := range fields {
+	for _, field := range rec.Schema().Fields() {
 		schema := arrow.NewSchema([]arrow.Field{field}, nil)
 		if _, err := pqarrow.ToParquet(schema, parquet.NewWriterProperties(), pqarrow.DefaultWriterProps()); err != nil {
 			return fmt.Errorf("ParquetWriter.Write: column '%s': %w", field.Name, err)
 		}
 	}
 
-	// Write to file
-	f, err := os.Create(w.path)
-	if err != nil {
-		return fmt.Errorf("ParquetWriter.Write: %w", err)
-	}
-	defer f.Close()
-
-	return writeRecordAsParquet(rec, f)
+	return writeOutput("ParquetWriter.Write", w.path, nil, func(out io.Writer) error { return writeRecordAsParquet(rec, out) })
 }
 
 func writeRecordAsParquet(rec arrow.RecordBatch, w io.Writer) error {

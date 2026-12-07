@@ -289,7 +289,7 @@ func (w *JsonWriter) SetIoData(ioData *IoData) *JsonWriter {
 
 // Write writes the data. It checks the data first, so a file is not replaced
 // when there is an error in it.
-func (w *JsonWriter) Write() (err error) {
+func (w *JsonWriter) Write() error {
 	if w.ioData == nil {
 		return fmt.Errorf("writeJson: no ioData specified")
 	}
@@ -310,29 +310,14 @@ func (w *JsonWriter) Write() (err error) {
 			return fmt.Errorf("writeJson: there is more than one column '%s', a reader would keep only one of them", name)
 		}
 		names[name] = true
+
+		var err error
 		if columns[j], err = jsonValues(s); err != nil {
 			return fmt.Errorf("writeJson: column '%s': %w", name, err)
 		}
 	}
 
-	if w.path != "" {
-		file, openErr := os.Create(w.path)
-		if openErr != nil {
-			return openErr
-		}
-		defer func() {
-			if cerr := file.Close(); err == nil {
-				err = cerr
-			}
-		}()
-		w.writer = file
-	}
-
-	if w.writer == nil {
-		return fmt.Errorf("writeJson: no writer specified")
-	}
-
-	return w.writeJson(columns)
+	return writeOutput("writeJson", w.path, w.writer, func(out io.Writer) error { return w.writeJson(out, columns) })
 }
 
 // jsonValues returns a function that gives the value to write for an element
@@ -383,9 +368,9 @@ func rfc3339Zone(t time.Time) time.Time {
 	return t
 }
 
-func (w *JsonWriter) writeJson(columns []func(i int) any) error {
+func (w *JsonWriter) writeJson(writer io.Writer, columns []func(i int) any) error {
 	// A bufio.Writer keeps its first error, and Flush returns it.
-	out := bufio.NewWriter(w.writer)
+	out := bufio.NewWriter(writer)
 
 	// text returns v in JSON. Encode ends it with a line break.
 	var buf bytes.Buffer

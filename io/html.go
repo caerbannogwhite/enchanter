@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/caerbannogwhite/enchanter"
@@ -77,25 +76,9 @@ func (w *HtmlWriter) Write() error {
 		return w.ioData.Error
 	}
 
-	if w.path != "" {
-		file, err := os.Create(w.path)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		w.writer = file
-	}
-
-	if w.writer == nil {
-		return fmt.Errorf("writeHtml: no writer specified")
-	}
-
-	err := writeHtml(w.ioData, w.writer, w.naText, w.newLine, w.indent, w.datatables)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return writeOutput("writeHtml", w.path, w.writer, func(out io.Writer) error {
+		return writeHtml(w.ioData, out, w.naText, w.newLine, w.indent, w.datatables)
+	})
 }
 
 // writeHtml writes a page with the data in a table. Names and cells are escaped,

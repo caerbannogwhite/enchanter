@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -355,26 +354,9 @@ func (w *XlsxWriter) Write() error {
 		return w.ioData.Error
 	}
 
-	if w.path != "" {
-		// make sure os.O_WRONLY arg is supplies so that file is not opened in read-only mode
-		file, err := os.Create(w.path)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		w.writer = file
-	}
-
-	if w.writer == nil {
-		return fmt.Errorf("XlsxWriter: no writer specified")
-	}
-
-	err := writeXlsx(w.ioData, w.writer, w.sheet, w.naText)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return writeOutput("XlsxWriter", w.path, w.writer, func(out io.Writer) error {
+		return writeXlsx(w.ioData, out, w.sheet, w.naText)
+	})
 }
 
 func writeXlsx(ioData *IoData, writer io.Writer, sheetName string, naText string) error {

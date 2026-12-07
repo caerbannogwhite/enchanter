@@ -3,7 +3,6 @@ package io
 import (
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/caerbannogwhite/enchanter"
@@ -70,25 +69,9 @@ func (w *MarkDownWriter) Write() error {
 		return w.ioData.Error
 	}
 
-	if w.path != "" {
-		file, err := os.Create(w.path)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		w.writer = file
-	}
-
-	if w.writer == nil {
-		return fmt.Errorf("writeMarkDown: no writer specified")
-	}
-
-	err := writeMarkDown(w.ioData, w.writer, w.header, w.index, w.naText)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return writeOutput("writeMarkDown", w.path, w.writer, func(out io.Writer) error {
+		return writeMarkDown(w.ioData, out, w.header, w.index, w.naText)
+	})
 }
 
 // markdownEscaper keeps a text inside its cell. A | would end the cell and a line
