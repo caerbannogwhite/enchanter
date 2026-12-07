@@ -397,20 +397,16 @@ func (df DataFrame) SelectMatching(patterns ...string) DataFrame {
 		regexes[i] = regex
 	}
 
-	selected := make(map[string]bool)
-	for _, name := range df.names {
-		selected[name] = false
-	}
-
+	selected := make([]bool, len(df.names))
 	names := make([]string, 0)
 	seriesList := make([]series.Series, 0)
 
 	for _, regex := range regexes {
-		for _, name := range df.names {
-			if !selected[name] && regex.MatchString(name) {
-				selected[name] = true
+		for i, name := range df.names {
+			if !selected[i] && regex.MatchString(name) {
+				selected[i] = true
 				names = append(names, name)
-				seriesList = append(seriesList, df.Col(name))
+				seriesList = append(seriesList, df.series[i])
 			}
 		}
 	}
@@ -542,6 +538,12 @@ func (df DataFrame) Ungroup() DataFrame {
 // column when none are given. Two rows match when every key is equal. Null
 // keys match null keys, and NaN keys match NaN keys.
 //
+// The key columns come first, then the other columns of the left frame and
+// those of the right frame. When both frames have a name, the column of the
+// left frame gets the suffix _x and the one of the right frame _y. The suffix
+// is added again when there is already a column with the new name, as in
+// v_x_x.
+//
 // The output row order is part of the contract. Rows follow the left
 // frame's row order, and a row with several matches produces consecutive
 // output rows, ordered by the right frame's rows. A right join follows
@@ -618,8 +620,8 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 	// CASE: on is empty -> use all columns with the same name
 	if len(on) == 0 {
 		on = nil // the slice of the caller can have room behind it
-		for _, name := range df.Names() {
-			if other.ColIndex(name) != -1 {
+		for _, name := range df.names {
+			if other.ColIndex(name) != -1 && !slices.Contains(on, name) {
 				on = append(on, name)
 			}
 		}
@@ -636,47 +638,6 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 		if df.Col(name).Type() != other.Col(name).Type() {
 			df.err = fmt.Errorf("DataFrame.Join: columns \"%s\" have different types", name)
 			return df
-		}
-	}
-
-	colsDiffA := make([]string, 0)
-	colsDiffB := make([]string, 0)
-
-	// Get the columns that are not in the join columns
-	for _, name := range df.Names() {
-		found := false
-		for _, joinName := range on {
-			if name == joinName {
-				found = true
-				break
-			}
-		}
-		if !found {
-			colsDiffA = append(colsDiffA, name)
-		}
-	}
-
-	for _, name := range other.Names() {
-		found := false
-		for _, joinName := range on {
-			if name == joinName {
-				found = true
-				break
-			}
-		}
-		if !found {
-			colsDiffB = append(colsDiffB, name)
-		}
-	}
-
-	// Get the columns that are in both dataframes
-	commonCols := make(map[string]bool)
-	for _, name := range df.Names() {
-		for _, otherName := range other.Names() {
-			if name == otherName {
-				commonCols[name] = true
-				break
-			}
 		}
 	}
 
@@ -708,25 +669,32 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 		joined = joined.AddSeries(name, keyCol)
 	}
 
-	// The remaining left columns, null where the row exists only in the
-	// right frame.
-	for _, name := range colsDiffA {
-		ser_ := joinGather(df.Col(name), indicesA)
-		if commonCols[name] {
-			name += "_x"
+	// The other columns, null where the row exists only in the other frame. A
+	// frame can have a name twice, so they are taken by position. The first
+	// column with the name of a key is the key.
+	names := [2]map[string]bool{{}, {}}
+	for i, side := range []DataFrame{df, other} {
+		for _, name := range side.names {
+			names[i][name] = true
 		}
-		joined = joined.AddSeries(name, ser_)
 	}
-
-	// The remaining right columns, null where the row exists only in the
-	// left frame.
-	for _, name := range colsDiffB {
-		ser_ := joinGather(other.Col(name), indicesB)
-		if commonCols[name] {
-			name += "_y"
+	added := map[string]bool{}
+	addRest := func(side DataFrame, indices []int, otherNames map[string]bool, suffix string) {
+		for i, name := range side.names {
+			if slices.Contains(on, name) && side.ColIndex(name) == i {
+				continue
+			}
+			if otherNames[name] {
+				for name += suffix; names[0][name] || names[1][name] || added[name]; {
+					name += suffix
+				}
+				added[name] = true
+			}
+			joined = joined.AddSeries(name, joinGather(side.series[i], indices))
 		}
-		joined = joined.AddSeries(name, ser_)
 	}
+	addRest(df, indicesA, names[1], "_x")
+	addRest(other, indicesB, names[0], "_y")
 
 	return joined
 }
