@@ -139,6 +139,9 @@ func (w *ParquetWriter) SetPath(path string) *ParquetWriter {
 	return w
 }
 
+// Write writes the data. It checks the data first, so a file is not replaced when
+// the format cannot hold the data. Parquet has no durations, and its text is
+// always UTF-8.
 func (w *ParquetWriter) Write() error {
 	if w.iod == nil {
 		return fmt.Errorf("ParquetWriter.Write: no data")
@@ -146,6 +149,10 @@ func (w *ParquetWriter) Write() error {
 
 	if w.iod.Error != nil {
 		return w.iod.Error
+	}
+
+	if err := w.iod.checkUtf8(); err != nil {
+		return fmt.Errorf("ParquetWriter.Write: %w", err)
 	}
 
 	// Build Arrow schema and columns
@@ -157,10 +164,7 @@ func (w *ParquetWriter) Write() error {
 	}
 
 	for i, s := range w.iod.Series {
-		name := ""
-		if i < len(w.iod.SeriesMeta) {
-			name = w.iod.SeriesMeta[i].Name
-		}
+		name := w.iod.nameAt(i)
 
 		arr := s.ArrowArray()
 		if arr == nil {
@@ -182,6 +186,13 @@ func (w *ParquetWriter) Write() error {
 	// frees everything.
 	for _, c := range cols {
 		c.Release()
+	}
+
+	for _, field := range fields {
+		schema := arrow.NewSchema([]arrow.Field{field}, nil)
+		if _, err := pqarrow.ToParquet(schema, parquet.NewWriterProperties(), pqarrow.DefaultWriterProps()); err != nil {
+			return fmt.Errorf("ParquetWriter.Write: column '%s': %w", field.Name, err)
+		}
 	}
 
 	// Write to file

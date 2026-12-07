@@ -137,6 +137,10 @@ func (w *ArrowIPCWriter) Write() error {
 		return w.iod.Error
 	}
 
+	if err := w.iod.checkUtf8(); err != nil {
+		return fmt.Errorf("ArrowIPCWriter.Write: %w", err)
+	}
+
 	// Build Arrow schema and record
 	fields := make([]arrow.Field, len(w.iod.Series))
 	cols := make([]arrow.Array, len(w.iod.Series))
@@ -146,10 +150,7 @@ func (w *ArrowIPCWriter) Write() error {
 	}
 
 	for i, s := range w.iod.Series {
-		name := ""
-		if i < len(w.iod.SeriesMeta) {
-			name = w.iod.SeriesMeta[i].Name
-		}
+		name := w.iod.nameAt(i)
 
 		arr := s.ArrowArray()
 		if arr == nil {

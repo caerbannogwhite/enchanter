@@ -156,11 +156,20 @@ func (iod *IoData) NCols() int {
 	return len(iod.Series)
 }
 
+// nameAt returns the name of a column, which is empty when the column has no
+// metadata.
+func (iod *IoData) nameAt(i int) string {
+	if i < len(iod.SeriesMeta) {
+		return iod.SeriesMeta[i].Name
+	}
+	return ""
+}
+
 // checkTexts returns an error for the first column name or text that valid does
 // not accept. problem ends the sentence that starts with the text.
 func (iod *IoData) checkTexts(valid func(text string) bool, problem string) error {
 	for j, s := range iod.Series {
-		name := iod.SeriesMeta[j].Name
+		name := iod.nameAt(j)
 		if !valid(name) {
 			return fmt.Errorf("the column name %q %s", name, problem)
 		}

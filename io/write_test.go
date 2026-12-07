@@ -160,7 +160,9 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 	const latin1 = "caf\xe9" // the last byte is not valid UTF-8
 
 	writers := map[string]func(iod *IoData, path string) error{
-		"json": func(iod *IoData, p string) error { return iod.ToJson().SetPath(p).Write() },
+		"json":    func(iod *IoData, p string) error { return iod.ToJson().SetPath(p).Write() },
+		"parquet": func(iod *IoData, p string) error { return iod.ToParquet().SetPath(p).Write() },
+		"arrow":   func(iod *IoData, p string) error { return iod.ToArrowIPC().SetPath(p).Write() },
 	}
 	good := series.NewSeriesInt64([]int64{1, 2, 3}, nil, false, ctx)
 	text := func(texts ...string) series.Series { return series.NewSeriesString(texts, nil, false, ctx) }
@@ -182,6 +184,13 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 		{"json", "a year with five digits", "bad", times(10000), []string{"'bad'", "row 1", "10000"}},
 		{"json", "a negative year", "bad", times(-1), []string{"'bad'", "row 1", "-1"}},
 		{"json", "infinity", "bad", series.NewSeriesFloat64([]float64{1, 2, math.Inf(-1)}, nil, false, ctx), []string{"'bad'", "row 2"}},
+
+		{"parquet", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
+		{"parquet", "a name that is not UTF-8", latin1, text("a", "b", "c"), []string{`"caf\xe9"`}},
+		{"parquet", "durations", "bad", series.NewSeriesDuration(make([]time.Duration, 3), nil, false, ctx), []string{"'bad'"}},
+
+		{"arrow", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
+		{"arrow", "a name that is not UTF-8", latin1, text("a", "b", "c"), []string{`"caf\xe9"`}},
 	} {
 		t.Run(c.format+"/"+c.data, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "keep")
