@@ -333,6 +333,10 @@ func (s Float64s) Group() Series {
 }
 
 func (s Float64s) GroupBy(partition SeriesPartition) Series {
+	if partition == nil {
+		return s
+	}
+
 	s.partition = &SeriesFloat64Partition{
 		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) uint64 { return math.Float64bits(s.data[i]) }),
 	}

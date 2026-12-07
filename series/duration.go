@@ -238,6 +238,10 @@ func (s Durations) Group() Series {
 }
 
 func (s Durations) GroupBy(partition SeriesPartition) Series {
+	if partition == nil {
+		return s
+	}
+
 	s.partition = &SeriesDurationPartition{
 		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) time.Duration { return s.data[i] }),
 	}

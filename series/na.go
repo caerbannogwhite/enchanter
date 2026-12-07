@@ -117,8 +117,7 @@ func (s NAs) Slice(start, end int) Series {
 	if start < 0 || end < start || end > s.size {
 		return Errors{fmt.Sprintf("NAs.Slice: invalid interval [%d, %d) for a series of length %d", start, end, s.size)}
 	}
-	s.size = end - start
-	return s
+	return NAs{size: end - start, ctx: s.ctx}
 }
 
 // TakeIndices returns the elements at the given indices: every element
@@ -129,13 +128,16 @@ func (s NAs) TakeIndices(indices []int) Series {
 			return Errors{fmt.Sprintf("NAs.TakeIndices: index %d is out of range", v)}
 		}
 	}
-	s.size = len(indices)
-	return s
+	return NAs{size: len(indices), ctx: s.ctx}
 }
 
 // Append returns the series with elements added at the end. The result has the
 // type of the elements. nil and another NAs series add nulls.
 func (s NAs) Append(v any) Series {
+	if s.partition != nil {
+		return Errors{"NAs.Append: cannot append values to a grouped series"}
+	}
+
 	var t meta.BaseType
 	switch v := v.(type) {
 	case nil:
@@ -314,8 +316,7 @@ func (s NAs) filterBoolSlice(mask []bool) Series {
 		}
 	}
 
-	s.size = elementCount
-	return s
+	return NAs{size: elementCount, ctx: s.ctx}
 }
 
 func (s NAs) filterIntSlice(indexes []int, check bool) Series {
@@ -328,8 +329,7 @@ func (s NAs) filterIntSlice(indexes []int, check bool) Series {
 		}
 	}
 
-	s.size = len(indexes)
-	return s
+	return NAs{size: len(indexes), ctx: s.ctx}
 }
 
 func (s NAs) Map(f enchanter.MapFunc) Series {
@@ -352,20 +352,41 @@ func (gp *SeriesNAPartition) GetMap() map[int64][]int {
 	return gp.partition
 }
 
-// Group the elements in the series.
+// Group puts all the rows in one group, because they all have the key null.
 func (s NAs) Group() Series {
+	groups := make(map[int64][]int)
+	if s.size > 0 {
+		rows := make([]int, s.size)
+		for i := range rows {
+			rows[i] = i
+		}
+		groups[0] = rows
+	}
+	s.partition = &SeriesNAPartition{partition: groups}
 	return s
 }
 
-func (s NAs) GroupBy(gp SeriesPartition) Series {
+// GroupBy takes over the groups of the partition. The rows all have the key
+// null, so no group is split.
+func (s NAs) GroupBy(partition SeriesPartition) Series {
+	if partition == nil {
+		return s
+	}
+
+	s.partition = &SeriesNAPartition{partition: partition.GetMap()}
 	return s
 }
 
 func (s NAs) UnGroup() Series {
+	s.partition = nil
 	return s
 }
 
+// Partition returns the groups of the series, or nil when it is not grouped.
 func (s NAs) Partition() SeriesPartition {
+	if s.partition == nil {
+		return nil
+	}
 	return s.partition
 }
 

@@ -396,6 +396,10 @@ func (s Ints) Group() Series {
 }
 
 func (s Ints) GroupBy(partition SeriesPartition) Series {
+	if partition == nil {
+		return s
+	}
+
 	s.partition = &SeriesIntPartition{
 		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) int { return s.data[i] }),
 	}

@@ -127,11 +127,13 @@ type Series interface {
 	Group() Series
 	// GroupBy splits every group of gp by the values of the series: two rows
 	// are together when they are together in gp and have equal values here.
-	// The keys of the resulting map only tell the groups apart.
+	// The keys of the resulting map only tell the groups apart. When gp is nil,
+	// GroupBy returns the series as it is.
 	GroupBy(gp SeriesPartition) Series
 	UnGroup() Series
 
-	// Get the partition of the series.
+	// Partition returns the groups of the series, or nil when it is not
+	// grouped.
 	Partition() SeriesPartition
 
 	// Sort returns a new series with the elements in ascending order: the

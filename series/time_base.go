@@ -55,8 +55,11 @@ func (s Times) Err() error {
 	return nil
 }
 
-// Return the partition of the series.
+// Partition returns the groups of the series, or nil when it is not grouped.
 func (s Times) Partition() SeriesPartition {
+	if s.partition == nil {
+		return nil // and not a nil pointer, which is different from nil
+	}
 	return s.partition
 }
 

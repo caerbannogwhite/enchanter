@@ -274,6 +274,10 @@ func (s Times) Group() Series {
 }
 
 func (s Times) GroupBy(partition SeriesPartition) Series {
+	if partition == nil {
+		return s
+	}
+
 	s.partition = &SeriesTimePartition{
 		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) int64 { return s.data[i].UnixNano() }),
 	}

@@ -281,6 +281,10 @@ func (s Bools) Group() Series {
 }
 
 func (s Bools) GroupBy(partition SeriesPartition) Series {
+	if partition == nil {
+		return s
+	}
+
 	s.partition = &SeriesBoolPartition{
 		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) bool { return s.data[i] }),
 	}

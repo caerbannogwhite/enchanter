@@ -65,3 +65,68 @@ func Test_GroupBy_NullIsItsOwnKey(t *testing.T) {
 		}
 	}
 }
+
+// Without a partition there is nothing to split, and GroupBy returns the series
+// as it is. A series that is not grouped has no partition.
+func Test_GroupBy_NoPartition(t *testing.T) {
+	for name, newSource := range newSources() {
+		ungrouped := newSource()
+		if p := ungrouped.Partition(); p != nil {
+			t.Errorf("%s: a series that is not grouped has the partition %#v", name, p)
+		}
+
+		for how, partition := range map[string]SeriesPartition{
+			"nil":                               nil,
+			"partition of an ungrouped series":  ungrouped.Partition(),
+			"partition after Group and UnGroup": ungrouped.Group().UnGroup().Partition(),
+		} {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Errorf("%s, %s: %v", name, how, r)
+					}
+				}()
+				if want, got := contents(ungrouped), contents(newSource().GroupBy(partition)); got != want {
+					t.Errorf("%s, %s: expected %s, got %s", name, how, want, got)
+				}
+			}()
+		}
+	}
+}
+
+// The rows of an NAs series are one group: they all have the same key, null.
+func Test_Group_NAs(t *testing.T) {
+	na := NewSeriesNA(4, ctx)
+	if got := na.Group(); !got.IsGrouped() || !reflect.DeepEqual(groupRows(got), [][]int{{0, 1, 2, 3}}) {
+		t.Errorf("expected one group, got %v, grouped %v", got.Partition(), got.IsGrouped())
+	}
+	if got := NewSeriesNA(0, ctx).Group(); !got.IsGrouped() || got.Partition().GetSize() != 0 {
+		t.Errorf("no rows: expected no groups, got %v, grouped %v", got.Partition(), got.IsGrouped())
+	}
+
+	ints := NewSeriesInt64([]int64{7, 8, 7, 8}, nil, false, ctx)
+	want := [][]int{{0, 2}, {1, 3}}
+	if got := groupRows(ints.GroupBy(na.Group().Partition())); !reflect.DeepEqual(got, want) {
+		t.Errorf("NAs, then Int64s: expected %v, got %v", want, got)
+	}
+	if got := groupRows(na.GroupBy(ints.Group().Partition())); !reflect.DeepEqual(got, want) {
+		t.Errorf("Int64s, then NAs: expected %v, got %v", want, got)
+	}
+
+	// The groups are lists of rows, so they do not fit a result with other rows.
+	for name, res := range map[string]Series{
+		"UnGroup":         na.Group().UnGroup(),
+		"Slice":           na.Group().Slice(0, 2),
+		"TakeIndices":     na.Group().TakeIndices([]int{0, 1}),
+		"Filter, []bool":  na.Group().Filter([]bool{true, true, false, false}),
+		"Filter, []int":   na.Group().Filter([]int{0, 1}),
+		"Filter, a Bools": na.Group().Filter(NewSeriesBool([]bool{true, true, false, false}, nil, false, ctx)),
+	} {
+		if res.IsGrouped() {
+			t.Errorf("%s: the result still has the groups %v", name, groupRows(res))
+		}
+	}
+	if na.Group().Append(nil).Err() == nil {
+		t.Error("Append to a grouped series must be an error")
+	}
+}
