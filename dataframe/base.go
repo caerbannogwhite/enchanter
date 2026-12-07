@@ -476,7 +476,11 @@ func (df DataFrame) Filter(mask any) DataFrame {
 
 	// Every column would replace the nulls of the mask, so do it once here.
 	if maskSeries.HasNull() {
-		maskSeries = maskSeries.Coalesce(false).(series.Bools)
+		selected := slices.Clone(maskSeries.Bools())
+		for i := range selected {
+			selected[i] = selected[i] && !maskSeries.IsNull(i)
+		}
+		maskSeries = series.NewSeriesBool(selected, nil, false, df.ctx)
 	}
 
 	seriesList := make([]series.Series, 0)
