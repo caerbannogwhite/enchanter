@@ -292,18 +292,18 @@ func ArrowArrayToSeries(arr arrow.Array, ctx *enchanter.Context) Series {
 }
 
 // timestampToTime converts an Arrow timestamp value to time.Time based on the unit.
+// The result is in UTC, like the times the other readers return, so it does not
+// depend on the time zone of the machine.
 func timestampToTime(v int64, unit arrow.TimeUnit) time.Time {
 	switch unit {
 	case arrow.Second:
-		return time.Unix(v, 0)
+		return time.Unix(v, 0).UTC()
 	case arrow.Millisecond:
-		return time.Unix(v/1000, (v%1000)*1e6)
+		return time.UnixMilli(v).UTC()
 	case arrow.Microsecond:
-		return time.Unix(v/1e6, (v%1e6)*1000)
-	case arrow.Nanosecond:
-		return time.Unix(0, v)
+		return time.UnixMicro(v).UTC()
 	default:
-		return time.Unix(0, v)
+		return time.Unix(0, v).UTC()
 	}
 }
 

@@ -16,6 +16,9 @@ func (df DataFrame) ArrowSchema() *arrow.Schema {
 	fields := make([]arrow.Field, len(df.series))
 	for i, s := range df.series {
 		dt := arrowutil.BaseTypeToArrowType(s.Type())
+		if times, ok := s.(series.Times); ok {
+			dt = arrowutil.TimestampType(times.Times(), times.PackedNullMask())
+		}
 		if dt == nil {
 			dt = arrow.Null
 		}
