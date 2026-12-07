@@ -160,7 +160,6 @@ func (r *CsvReader) readCsv() *IoData {
 		return &IoData{Error: fmt.Errorf("readCsv: no context specified")}
 	}
 
-	var err error
 	var fileMeta FileMeta
 
 	if r.path != "" {
@@ -182,8 +181,19 @@ func (r *CsvReader) readCsv() *IoData {
 		fileMeta.FileFormat = FILE_FORMAT_CSV
 	}
 
+	// Excel and other programs start a UTF-8 file with a byte order mark.
+	const byteOrderMark = "\ufeff"
+	content := bufio.NewReader(r.reader)
+	start, err := content.Peek(len(byteOrderMark))
+	if err != nil && err != io.EOF {
+		return &IoData{Error: fmt.Errorf("readCsv: %w", err)}
+	}
+	if string(start) == byteOrderMark {
+		content.Discard(len(byteOrderMark))
+	}
+
 	// Initialize CSV reader
-	csvReader := csvRows{csv.NewReader(r.reader)}
+	csvReader := csvRows{csv.NewReader(content)}
 	csvReader.Comma = r.delimiter
 
 	// Read header if present

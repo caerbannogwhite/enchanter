@@ -3,6 +3,9 @@ package io
 import (
 	"bytes"
 	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -730,5 +733,58 @@ func Test_IoCsv_WriteTimeFormats(t *testing.T) {
 		if want := "at\n" + c.want + "\n"; b.String() != want {
 			t.Errorf("%+v: got %q", c, b.String())
 		}
+	}
+}
+
+// failsOnce is a reader that returns an error, and then the end of the file.
+type failsOnce struct{ err error }
+
+func (r *failsOnce) Read([]byte) (int, error) {
+	err := r.err
+	r.err = io.EOF
+	return 0, err
+}
+
+// Excel and other programs start a UTF-8 file with a byte order mark. It was a part of the
+// first name, so that Select("id") did not find the column, and a quoted first name was an
+// error.
+func Test_IoCsv_ReadByteOrderMark(t *testing.T) {
+	for text, want := range map[string]string{
+		"\ufeffid,name\n1,x\n2,y\n":             "id Int64 [1 2], name String [x y]",
+		"\ufeff\"id\",name\n1,x\n2,y\n":         "id Int64 [1 2], name String [x y]",
+		"id,name\n1,x\n2,y\n":                   "id Int64 [1 2], name String [x y]",
+		"id,\ufeffname\n1,\ufeffx\n2,y\n":       "id Int64 [1 2], \ufeffname String [\ufeffx y]",
+		"\ufeff\ufeffid,name\n1,x\n2,y\n":       "\ufeffid Int64 [1 2], name String [x y]",
+		"\xef\xbb,name\n1,x\n2,y\n":             "\xef\xbb Int64 [1 2], name String [x y]",
+		"\ufeff1,x\n2,y\n" + "no header":        "Column 1 Int64 [1 2], Column 2 String [x y]",
+		"\ufeffid\n" + strings.Repeat("7\n", 3): "id Int64 [7 7 7]",
+	} {
+		text, noHeader := strings.CutSuffix(text, "no header")
+		iod := FromCsv(ctx).SetReader(strings.NewReader(text)).SetHeader(!noHeader).Read()
+		if iod.Error != nil {
+			t.Errorf("%q: %v", text, iod.Error)
+			continue
+		}
+		columns := []string{}
+		for i, s := range iod.Series {
+			columns = append(columns, fmt.Sprintf("%s %v %v", iod.SeriesMeta[i].Name, s.Type(), s.DataAsString()))
+		}
+		if got := strings.Join(columns, ", "); got != want {
+			t.Errorf("%q:\nexpected %q\ngot      %q", text, want, got)
+		}
+	}
+
+	// An error in the first bytes is not lost.
+	want := errors.New("connection reset")
+	for _, start := range []string{"", "a"} {
+		if iod := FromCsv(ctx).SetReader(io.MultiReader(strings.NewReader(start), &failsOnce{err: want})).Read(); !errors.Is(iod.Error, want) {
+			t.Errorf("after %q: expected the error %q, got %v", start, want, iod.Error)
+		}
+	}
+
+	// A file with only the mark is an empty file.
+	empty, mark := FromCsv(ctx).SetReader(strings.NewReader("")).Read(), FromCsv(ctx).SetReader(strings.NewReader("\ufeff")).Read()
+	if fmt.Sprint(empty.Error) != fmt.Sprint(mark.Error) || len(empty.Series) != len(mark.Series) {
+		t.Errorf("expected %v and %d columns, got %v and %d", empty.Error, len(empty.Series), mark.Error, len(mark.Series))
 	}
 }
