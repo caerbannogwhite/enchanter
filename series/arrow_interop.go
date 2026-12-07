@@ -1,6 +1,8 @@
 package series
 
 import (
+	"fmt"
+	"math"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
@@ -12,6 +14,9 @@ import (
 // type. The array's data is materialized (copied) into Go slices; no reference to
 // the input array is retained, so the caller keeps ownership and may Release it
 // as soon as this function returns.
+//
+// A number that does not fit in the type of the series is an error. This is a uint64
+// above the largest int64, or a duration of more than 292 years.
 func ArrowArrayToSeries(arr arrow.Array, ctx *enchanter.Context) Series {
 	if arr == nil {
 		return Errors{"ArrowArrayToSeries: nil array"}
@@ -110,6 +115,9 @@ func ArrowArrayToSeries(arr arrow.Array, ctx *enchanter.Context) Series {
 		data := make([]int64, n)
 		for i := 0; i < n; i++ {
 			if !a.IsNull(i) {
+				if a.Value(i) > math.MaxInt64 {
+					return Errors{fmt.Sprintf("ArrowArrayToSeries: %d does not fit in an int64", a.Value(i))}
+				}
 				data[i] = int64(a.Value(i))
 			}
 		}
@@ -243,7 +251,11 @@ func ArrowArrayToSeries(arr arrow.Array, ctx *enchanter.Context) Series {
 		unit := a.DataType().(*arrow.DurationType).Unit
 		for i := 0; i < n; i++ {
 			if !a.IsNull(i) {
-				data[i] = durationToGoDuration(int64(a.Value(i)), unit)
+				v := time.Duration(a.Value(i))
+				data[i] = v * unit.Multiplier()
+				if data[i]/unit.Multiplier() != v {
+					return Errors{fmt.Sprintf("ArrowArrayToSeries: a duration of %d%v does not fit in nanoseconds", v, unit)}
+				}
 			}
 		}
 		return Durations{
@@ -304,21 +316,5 @@ func timestampToTime(v int64, unit arrow.TimeUnit) time.Time {
 		return time.UnixMicro(v).UTC()
 	default:
 		return time.Unix(0, v).UTC()
-	}
-}
-
-// durationToGoDuration converts an Arrow duration value to time.Duration based on the unit.
-func durationToGoDuration(v int64, unit arrow.TimeUnit) time.Duration {
-	switch unit {
-	case arrow.Second:
-		return time.Duration(v) * time.Second
-	case arrow.Millisecond:
-		return time.Duration(v) * time.Millisecond
-	case arrow.Microsecond:
-		return time.Duration(v) * time.Microsecond
-	case arrow.Nanosecond:
-		return time.Duration(v)
-	default:
-		return time.Duration(v)
 	}
 }

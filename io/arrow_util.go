@@ -2,9 +2,11 @@ package io
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
+	"github.com/caerbannogwhite/enchanter/series"
 )
 
 const FILE_FORMAT_PARQUET FileFormat = "PARQUET"
@@ -16,7 +18,8 @@ func makeRecord(schema *arrow.Schema, cols []arrow.Array, nrows int64) arrow.Rec
 }
 
 // arrowRecord returns the data as an Arrow record. Arrow and Parquet hold only text
-// that is valid UTF-8. The caller must release the record.
+// that is valid UTF-8, and times that fit in a number of microseconds. The caller must
+// release the record.
 func (iod *IoData) arrowRecord() (arrow.RecordBatch, error) {
 	if err := iod.checkUtf8(); err != nil {
 		return nil, err
@@ -35,6 +38,13 @@ func (iod *IoData) arrowRecord() (arrow.RecordBatch, error) {
 		arr := s.ArrowArray()
 		if arr == nil {
 			return nil, fmt.Errorf("column %d (%q) returned nil Arrow array", i, name)
+		}
+
+		if typ, ok := arr.DataType().(*arrow.TimestampType); ok && typ.Unit == arrow.Microsecond {
+			// The years that fit in a number of microseconds.
+			if err := checkYears(s.(series.Times), time.Time.UTC, -290307, 294246); err != nil {
+				return nil, fmt.Errorf("column '%s', %w", name, err)
+			}
 		}
 
 		fields[i] = arrow.Field{

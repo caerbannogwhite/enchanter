@@ -462,7 +462,7 @@ func xlsxCells(s series.Series, naText string) (func(cell *xlsx.Cell, i int), er
 		return func(cell *xlsx.Cell, i int) { cell.Value = *data[i] }, nil
 
 	case series.Times:
-		if err := checkYears(s, time.Time.UTC); err != nil {
+		if err := checkYears(s, time.Time.UTC, 0, 9999); err != nil {
 			return nil, err
 		}
 		data := s.Times()

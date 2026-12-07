@@ -311,6 +311,7 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 
 		{"parquet", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
 		{"parquet", "a name that is not UTF-8", latin1, text("a", "b", "c"), []string{`"caf\xe9"`}},
+		{"parquet", "a year that does not fit in microseconds", "bad", times(400000), []string{"'bad'", "row 1", "400000"}},
 		{"parquet", "durations", "bad", series.NewSeriesDuration(make([]time.Duration, 3), nil, false, ctx), []string{"'bad'"}},
 
 		{"xlsx", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
@@ -324,6 +325,8 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 		{"xlsx", "infinity", "bad", series.NewSeriesFloat64([]float64{1, 2, math.Inf(1)}, nil, false, ctx), []string{"'bad'", "row 2"}},
 
 		{"arrow", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
+		{"arrow", "a year that does not fit in microseconds", "bad", times(294247), []string{"'bad'", "row 1", "294247"}},
+		{"arrow", "a negative year that does not fit", "bad", times(-290308), []string{"'bad'", "row 1", "-290308"}},
 		{"arrow", "a name that is not UTF-8", latin1, text("a", "b", "c"), []string{`"caf\xe9"`}},
 	} {
 		t.Run(c.format+"/"+c.data, func(t *testing.T) {

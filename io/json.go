@@ -340,7 +340,7 @@ func jsonValues(s series.Series) (func(i int) any, error) {
 		}, nil
 
 	case series.Times:
-		if err := checkYears(s, rfc3339Zone); err != nil {
+		if err := checkYears(s, rfc3339Zone, 0, 9999); err != nil {
 			return nil, err
 		}
 		data := s.Times()

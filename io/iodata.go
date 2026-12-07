@@ -197,11 +197,11 @@ func checkFinite(s series.Float64s) error {
 	return nil
 }
 
-// checkYears returns an error for the first time with a year that does not have four
-// digits. zone returns a time in the zone in which it is written.
-func checkYears(s series.Times, zone func(t time.Time) time.Time) error {
+// checkYears returns an error for the first time with a year that is not between first and
+// last. zone returns a time in the zone in which it is written.
+func checkYears(s series.Times, zone func(t time.Time) time.Time, first, last int) error {
 	for i, v := range s.Times() {
-		if year := zone(v).Year(); (year < 0 || year > 9999) && !s.IsNull(i) {
+		if year := zone(v).Year(); (year < first || year > last) && !s.IsNull(i) {
 			return fmt.Errorf("row %d: the format has no year %d", i, year)
 		}
 	}
