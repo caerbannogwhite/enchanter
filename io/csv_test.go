@@ -785,3 +785,17 @@ func Test_IoCsv_ReadByteOrderMark(t *testing.T) {
 		t.Errorf("expected %v and %d columns, got %v and %d", empty.Error, len(empty.Series), mark.Error, len(mark.Series))
 	}
 }
+
+// These rules are described at CsvReader.
+func Test_IoCsv_ReadLineBreaks(t *testing.T) {
+	for _, eol := range []string{"\n", "\r\n"} {
+		text := strings.ReplaceAll("a\n\"two\nlines\"\n\n\"\"\nlast\n", "\n", eol)
+		iod := FromCsv(ctx).SetReader(strings.NewReader(text)).Read()
+		if iod.Error != nil {
+			t.Fatal(iod.Error)
+		}
+		if want, got := []any{"two\nlines", "", "last"}, elements(iod.At(0)); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: expected %q, got %q", text, want, got)
+		}
+	}
+}

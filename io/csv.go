@@ -29,6 +29,9 @@ import (
 // can be the first or the last number. All dates of a column have the same order. When
 // there is 31/01/2020 in the column, 03/04/2020 is April 3. When no date shows the order,
 // the month comes first.
+//
+// Empty lines are skipped, so in a file with one column an empty cell must be "". A line
+// break in a cell is read as \n, also when it is \r\n in the file.
 type CsvReader struct {
 	header           bool
 	rows             int
