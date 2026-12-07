@@ -1013,112 +1013,50 @@ func (df DataFrame) Table(params PPrintParams) string {
 		nRowsOut = min(params.nrows, df.NRows())
 	}
 
-	addTail := false
-	if df.NRows() > nRowsOut+params.tailLen {
-		addTail = true
-		nRowsOut -= params.tailLen
+	// When rows are left out, show the first ones and the last ones.
+	nRowsTail := 0
+	if df.NRows() > nRowsOut {
+		nRowsTail = max(0, min(params.tailLen, nRowsOut-1))
+		nRowsOut -= nRowsTail
+	}
+	tailStart := df.NRows() - nRowsTail
+
+	// cell returns an element as its formatter takes it: a number as it is, and
+	// everything else as text.
+	cell := func(s series.Series, i int) any {
+		switch s.Type() {
+		case meta.IntType, meta.Int64Type, meta.Float64Type:
+			return s.Get(i)
+		}
+		return s.GetAsString(i)
 	}
 
 	formatters := make([]formatter.Formatter, nColsOut)
-	for i := 0; i < nColsOut; i++ {
-		switch df.series[i].Type() {
-		// Durations render as their text form: the numeric formatter has no
-		// notion of them and used to print every one as the NA text.
-		case meta.BoolType, meta.StringType, meta.TimeType, meta.DurationType:
-			formatters[i] = formatter.NewStringFormatter().
-				SetUseLipGloss(params.useLipGloss)
+	for j, s := range df.series[:nColsOut] {
+		switch s.Type() {
 		// Integer columns print whole numbers; the adaptive decimal digits
 		// are for floats.
 		case meta.IntType, meta.Int64Type:
-			formatters[i] = formatter.NewNumericFormatter().
+			formatters[j] = formatter.NewNumericFormatter().
 				SetUseLipGloss(params.useLipGloss).
 				SetNaText(df.ctx.GetNaText()).
 				SetTruncateOutput(true).
 				SetDecimalDigits(0)
 		case meta.Float64Type:
-			formatters[i] = formatter.NewNumericFormatter().
+			formatters[j] = formatter.NewNumericFormatter().
 				SetUseLipGloss(params.useLipGloss).
 				SetNaText(df.ctx.GetNaText()).
 				SetTruncateOutput(true)
+		default:
+			formatters[j] = formatter.NewStringFormatter().
+				SetUseLipGloss(params.useLipGloss)
 		}
 
-		switch s := df.series[i].(type) {
-		case series.Bools:
-			for _, v := range s.DataAsString()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.DataAsString()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Ints:
-			for _, v := range s.Ints()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.Ints()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Int64s:
-			for _, v := range s.Int64s()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.Int64s()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Float64s:
-			for _, v := range s.Float64s()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.Float64s()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Strings:
-			for _, v := range s.Strings()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.Strings()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Times:
-			for _, v := range s.DataAsString()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.DataAsString()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Durations:
-			for _, v := range s.DataAsString()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.DataAsString()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
+		for i := 0; i < nRowsOut; i++ {
+			formatters[j].Push(cell(s, i))
+		}
+		for i := tailStart; i < df.NRows(); i++ {
+			formatters[j].Push(cell(s, i))
 		}
 	}
 
@@ -1201,31 +1139,19 @@ func (df DataFrame) Table(params PPrintParams) string {
 	buffer += "┤\n"
 
 	// data
-	for i := 0; i < nRowsOut; i++ {
+	addRow := func(i int) {
 		buffer += params.indent + "│"
-		for j, c := range df.series[:nColsOut] {
-			switch s := c.(type) {
-			case series.Bools:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.GetAsString(i), s.IsNull(i))) + "│"
-			case series.Ints:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-			case series.Int64s:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-			case series.Float64s:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-			case series.Strings:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-			case series.Times:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.GetAsString(i), s.IsNull(i))) + "│"
-			case series.Durations:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.GetAsString(i), s.IsNull(i))) + "│"
-			}
+		for j, s := range df.series[:nColsOut] {
+			buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], cell(s, i), s.IsNull(i))) + "│"
 		}
 		buffer += "\n"
 	}
+	for i := 0; i < nRowsOut; i++ {
+		addRow(i)
+	}
 
-	if addTail {
-		// separator (bottom)
+	if nRowsOut < tailStart {
+		// separator (rows left out)
 		buffer += params.indent + "┊"
 		for j := range df.series[:nColsOut] {
 			buffer += utils.Center("⋮", widths[j]+2) + "┊"
@@ -1233,27 +1159,8 @@ func (df DataFrame) Table(params PPrintParams) string {
 		buffer += "\n"
 
 		// tail
-		for i := df.NRows() - params.tailLen; i < df.NRows(); i++ {
-			buffer += params.indent + "│"
-			for j, c := range df.series[:nColsOut] {
-				switch s := c.(type) {
-				case series.Bools:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.GetAsString(i), s.IsNull(i))) + "│"
-				case series.Ints:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-				case series.Int64s:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-				case series.Float64s:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-				case series.Strings:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-				case series.Times:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.GetAsString(i), s.IsNull(i))) + "│"
-				case series.Durations:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-				}
-			}
-			buffer += "\n"
+		for i := tailStart; i < df.NRows(); i++ {
+			addRow(i)
 		}
 	}
 

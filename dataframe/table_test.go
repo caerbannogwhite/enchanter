@@ -1,11 +1,14 @@
 package dataframe
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/caerbannogwhite/enchanter"
+	"github.com/caerbannogwhite/enchanter/series"
 )
 
 // Table returns the rendered text table, so a consumer can place it
@@ -94,5 +97,82 @@ func TestDataFrame_Table_EmptyLipGloss(t *testing.T) {
 	out := df.Table(NewPPrintParams().SetUseLipGloss(true))
 	if !strings.Contains(out, "Empty DataFrame") {
 		t.Errorf("empty frame with lipgloss lost its text, got %q", out)
+	}
+}
+
+// A table has as many rows as SetNRows asks for, or all of them. When rows are
+// left out, the first ones and the last ones show, with a line of dots between
+// them. The cells of the last rows look like those of the first ones.
+func TestDataFrame_Table_Rows(t *testing.T) {
+	ctx := enchanter.NewContext()
+	t0 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	for n := 1; n <= 30; n++ {
+		ids, bools, ints, texts := make([]int64, n), make([]bool, n), make([]int, n), make([]string, n)
+		times, durations, nulls := make([]time.Time, n), make([]time.Duration, n), make([]bool, n)
+		for i := 0; i < n; i++ {
+			ids[i], bools[i], ints[i], texts[i] = int64(i), i%2 == 0, -i, fmt.Sprintf("text%02d", i)
+			times[i], durations[i], nulls[i] = t0.AddDate(0, 0, i), time.Duration(i+10)*time.Second, i%5 == 4
+		}
+		// The names are as wide as the texts, because a column can be too narrow
+		// for its longest ones.
+		df := NewDataFrame(ctx).
+			AddSeriesFromInt64s("id", ids, nil, false).
+			AddSeriesFromBools("bools", bools, nulls, false).
+			AddSeriesFromInts("i", ints, nulls, false).
+			AddSeriesFromStrings("string", texts, nulls, false).
+			AddSeriesFromTimes("2020-01-01 00:00:00", times, nulls, false).
+			AddSeriesFromDurations("d", durations, nulls, false).
+			AddSeries("na", series.NewSeriesNA(n, ctx))
+
+		for _, c := range []struct{ nrows, tailLen, first, last int }{
+			{10, 3, 7, 3}, // the default
+			{0, 3, 7, 3},
+			{1, 3, 1, 0},
+			{2, 3, 1, 1},
+			{3, 3, 1, 2},
+			{4, 3, 1, 3},
+			{5, 0, 5, 0},
+			{5, 20, 1, 4},
+			{100, 3, 100, 0},
+		} {
+			want := [][]string{}
+			addRow := func(i int) {
+				row := []string{fmt.Sprint(i)}
+				for _, s := range df.series[1:] {
+					row = append(row, s.GetAsString(i))
+				}
+				want = append(want, row)
+			}
+			if n <= c.first+c.last {
+				for i := 0; i < n; i++ {
+					addRow(i)
+				}
+			} else {
+				for i := 0; i < c.first; i++ {
+					addRow(i)
+				}
+				want = append(want, []string{"⋮", "⋮", "⋮", "⋮", "⋮", "⋮", "⋮"})
+				for i := n - c.last; i < n; i++ {
+					addRow(i)
+				}
+			}
+
+			out := df.Table(NewPPrintParams().SetNRows(c.nrows).SetTailLen(c.tailLen))
+			got := [][]string{}
+			for _, line := range strings.Split(out, "\n") {
+				if !strings.HasPrefix(line, "│") && !strings.HasPrefix(line, "┊") {
+					continue
+				}
+				cells := strings.FieldsFunc(line, func(r rune) bool { return r == '│' || r == '┊' })
+				for i := range cells {
+					cells[i] = strings.TrimSpace(cells[i])
+				}
+				got = append(got, cells)
+			}
+			if got = got[2:]; !reflect.DeepEqual(got, want) { // after the names and the types
+				t.Fatalf("%d rows, SetNRows(%d), SetTailLen(%d):\nexpected %v\ngot      %v", n, c.nrows, c.tailLen, want, got)
+			}
+		}
 	}
 }
