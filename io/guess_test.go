@@ -1,13 +1,16 @@
 package io
 
 import (
+	"bytes"
 	"fmt"
 	"math"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
 	"github.com/caerbannogwhite/enchanter/series"
 )
@@ -168,12 +171,17 @@ func Test_Guess_TextsOfNulls(t *testing.T) {
 	nulls := []string{
 		"", " ", "\t", "\u00a0", "NA", "na", "NaN", "nan", "-nan", "N/A", "n/a", "n.a.", "null", "NULL", "Null", "none", "None", "nil", "missing", "Unknown",
 		"<NA>", "(null)", "[NULL]", "<null>", "@N",
+		"NaT", "N A", "n / a", "undefined", "not available", "Not Applicable", "-1.#IND", "1.#QNAN",
 		"-", "--", "\u2013", "\u2014", "\u2212", ".", "..", "...", "\u2026", "?", "*", "**", "/", ":", "_", "#", "####",
-		"#N/A", "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/D", "#NV", "#WERT!", "#VALORE!", // German and Italian too
+		"#N/A", "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#SPILL!", "#GETTING_DATA", "#N/A N/A", "#N/A Invalid Security", "Err:502",
+		// Excel translates its errors.
+		"#N/D", "#N/B", "#I/T", "#N/V", "#N/D!", "#Н/Д", "#Δ/Υ", "#NV", "#YOK", "#HIÁNYZIK", "#NEDOSTUPNÝ", "#NENÍ_K_DISPOZICI", "#SAKNAS!", "#PUUTTUU!",
+		"#WERT!", "#VALORE!", "#ЗНАЧ!", "#¡VALOR!", "#¿NOMBRE?", "#¡DIV/0!", "#DIVISION/0!", "#ΔΙΑΙΡ./0!", "#ZÉRÓOSZTÓ!", "#DATEN_ABRUFEN",
 		"0000-00-00", "0000-00-00 00:00:00", "0000-00-00 00:00:00.000000", "0000/00/00", "00/00/0000", "00-00-0000 00:00",
 	}
 	data := []string{
 		"M", "x", "N", "negative", "pending", "name", "nano", "nullable", "NA NA", "+", "$", "%", "\u221e", "\u00bd", "@@N", "#FF00AA", "#tag",
+		"ND", "n.d.", "not detected", "native", "n/a/b", "#N/Ab", "#1", "#A1!", "#my_tag", "#TAG", "1.#INF", "Err:", "Error:502",
 		"0000-00-01", "0000-01-00", "00/00/00", "1.234,5", "1 000", "12%", "0x10",
 	}
 	replace := strings.NewReplacer("@", "\\")
@@ -228,6 +236,68 @@ func Test_Guess_TextsOfNulls(t *testing.T) {
 				t.Errorf("%q after %s: expected the text of the file, got %v", text, c.other, got)
 			}
 		}
+	}
+}
+
+// CsvWriter writes the NA text of the context for a null. The readers did not know this text.
+func Test_Guess_NaTextOfTheContext(t *testing.T) {
+	for _, naText := range []string{"ND", "n, d", "no \"value\"", "\u65e0"} {
+		ctx := enchanter.NewContext().SetNaText(naText)
+		nulls := []bool{false, true, false}
+		iod := NewIoData(ctx)
+		for name, s := range map[string]series.Series{
+			"bools":    series.NewSeriesBool([]bool{true, false, false}, nulls, false, ctx),
+			"ints":     series.NewSeriesInt64([]int64{1, 2, 3}, nulls, false, ctx),
+			"floats":   series.NewSeriesFloat64([]float64{1.5, 2.5, 3.5}, nulls, false, ctx),
+			"times":    series.NewSeriesTime([]time.Time{time.Unix(1e9, 0).UTC(), {}, time.Unix(2e9, 0).UTC()}, nulls, false, ctx),
+			"no nulls": series.NewSeriesString([]string{"a", naText, "c"}, nil, false, ctx),
+		} {
+			iod.AddSeries(s, SeriesMeta{Name: name})
+		}
+		var csv bytes.Buffer
+		if err := iod.ToCsv().SetWriter(&csv).Write(); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "nulls.xlsx")
+		if err := iod.ToXlsx().SetPath(path).SetSheet("s").SetNaText(naText).Write(); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, guessLen := range []int{1, 100} {
+			for format, got := range map[string]*IoData{
+				"CSV":  FromCsv(ctx).SetReader(bytes.NewReader(csv.Bytes())).SetNullValues(true).SetGuessDataTypeLen(guessLen).Read(),
+				"XLSX": FromXlsx(ctx).SetPath(path).SetSheet("s").SetNullValues(true).SetGuessDataTypeLen(guessLen).Read(),
+			} {
+				if got.Error != nil {
+					t.Errorf("%s, %q: %v", format, naText, got.Error)
+					continue
+				}
+				for j, want := range iod.Series {
+					if s := got.Series[j]; s.Type() != want.Type() || !reflect.DeepEqual(elements(s), elements(want)) {
+						t.Errorf("%s, %q, %s: expected %v of type %v, got %v of type %v",
+							format, naText, iod.SeriesMeta[j].Name, elements(want), want.Type(), elements(s), s.Type())
+					}
+				}
+			}
+
+		}
+
+		// It is only a null with SetNullValues.
+		for _, s := range FromCsv(ctx).SetReader(bytes.NewReader(csv.Bytes())).Read().Series {
+			if s.Type() != meta.StringType || s.Get(1) != naText {
+				t.Errorf("%q: expected a text column, got %v of type %v", naText, elements(s), s.Type())
+			}
+		}
+	}
+
+	// A value is not a null, also when it is the NA text.
+	zero := enchanter.NewContext().SetNaText("0")
+	got := FromCsv(zero).SetReader(strings.NewReader("a\n0\n1\n\"\"\n")).SetNullValues(true).Read()
+	if got.Error != nil {
+		t.Fatal(got.Error)
+	}
+	if want := []any{int64(0), int64(1), nil}; !reflect.DeepEqual(elements(got.Series[0]), want) {
+		t.Errorf("expected %v, got %v", want, elements(got.Series[0]))
 	}
 }
 

@@ -91,11 +91,12 @@ func (r *CsvReader) SetPath(path string) *CsvReader {
 // are null:
 //
 //   - an empty cell, and a cell that has only signs such as - or ?
-//   - NA, N/A, NaN, null, none, nil, missing and unknown, in upper or lower case, also
-//     as in <NA> or (null)
+//   - NA, N/A, NaN, NaT, null, none, nil, missing, unknown, undefined, not available and
+//     not applicable, in upper or lower case, also as in <NA> or (null)
 //   - \N, which MySQL and PostgreSQL write
-//   - the errors of a spreadsheet, such as #DIV/0!
+//   - the errors of a spreadsheet, such as #DIV/0!, also those of Excel in other languages
 //   - the date 0000-00-00
+//   - the text of Context.SetNaText, which CsvWriter writes for a null
 //
 // Any other text is data and does not become null. A text column has no nulls. In a
 // column with decimals, NaN is a number.

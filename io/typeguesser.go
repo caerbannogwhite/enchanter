@@ -57,15 +57,23 @@ var infinityRegex = regexp.MustCompile(`(?i)^[-+]?inf(inity)?$`)
 // nullRegex matches the texts for a missing value. All other text is data, which must
 // not become null.
 var nullRegex = regexp.MustCompile(`(?i)^(` + strings.Join([]string{
-	`[-–—−.…?*/:_#\s\pZ]*`,                                             // an empty cell, or only signs as in - and ?
-	`[<(\[#+-]?(null|nan?|n/a|n\.a\.|none|nil|missing|unknown)[>)\]]?`, // also <NA>, (null) and #N/A
-	`\\N`,                       // MySQL and PostgreSQL
-	`#(div/0!|n/d|nv|\pL+[!?])`, // the errors of a spreadsheet, #N/D is Italian and #NV German
+	`[-–—−.…?*/:_#\s\pZ]*`, // an empty cell, or only signs as in - and ?
+	`[<(\[#+-]?(null|na[nt]|n ?/? ?a|n\.a\.|not (available|applicable)|none|nil|missing|unknown|undefined)[>)\]]?`, // also <NA>, (null) and #N/A
+	`-?1\.#(ind|qnan)`, // NaN in old Windows programs
+	`\\N`,              // MySQL and PostgreSQL
 	`(0000[-/]00[-/]00|00[-/]00[-/]0000)( 00:00(:00(\.0+)?)?)?`, // MySQL has this date for no date
+
+	// The errors of a spreadsheet. Excel translates them: #N/A is also #N/D, #N/B or #NV,
+	// and #DIV/0! is also #¡DIV/0! or #JAKO/0!
+	`#[¡¿]?[\pL_.]+(/0)?[!?]`,
+	`#(\pL/\pL!?|nv|yok|hiányzik|nedostupný)`,
+	`(?-i:#\p{Lu}+(_\p{Lu}+)+)`, // #GETTING_DATA, and #N/A in Czech
+	`#n/a .*`,                   // with the reason
+	`err:\d{3}`,                 // LibreOffice
 }, `|`) + `)$`)
 
 type typeGuesser struct {
-	nullValues     bool
+	nullTexts      map[string]bool // the texts that are known to be nulls, nil when there are no nulls
 	boolRegex      *regexp.Regexp
 	boolTrueRegex  *regexp.Regexp
 	boolFalseRegex *regexp.Regexp
@@ -91,8 +99,13 @@ func newTypeGuesser(nullValues bool) typeGuesser {
 		clock = `([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?( *[AP]M)?`
 	)
 
+	var nullTexts map[string]bool
+	if nullValues {
+		nullTexts = map[string]bool{}
+	}
+
 	return typeGuesser{
-		nullValues,
+		nullTexts,
 		regexp.MustCompile(`^[Tt]([Rr][Uu][Ee])?$|^[Ff]([Aa][Ll][Ss][Ee])?$`),
 		regexp.MustCompile(`^[Tt]([Rr][Uu][Ee])?$`),
 		regexp.MustCompile(`^[Ff]([Aa][Ll][Ss][Ee])?$`),
@@ -102,6 +115,18 @@ func newTypeGuesser(nullValues bool) typeGuesser {
 		regexp.MustCompile(`^` + date + ` +` + clock + `$`),
 		nil,
 	}
+}
+
+// isNull returns if a text stands for a missing value.
+func (tg *typeGuesser) isNull(text string) bool {
+	if tg.nullTexts[text] {
+		return true
+	}
+	if tg.nullTexts == nil || !nullRegex.MatchString(text) {
+		return false
+	}
+	tg.nullTexts[text] = true
+	return true
 }
 
 func (tg *typeGuesser) setLength(length int) {
@@ -166,7 +191,7 @@ func (tg *typeGuesser) count(bucket *typeBucket, v string, nulls bool) {
 	case isTime(tg.dateRegex):
 		bucket.dateCount++
 		bucket.orders[orderOf(v)]++
-	case nulls && nullRegex.MatchString(v):
+	case nulls && tg.isNull(v):
 		bucket.nullCount++
 	default:
 		bucket.stringCount++
@@ -301,15 +326,16 @@ type cells[T any, S series.Series] struct {
 	build func(data []T, nullMask []bool, makeCopy bool, ctx *enchanter.Context) S
 	data  []T
 	nulls []bool // nil when the column cannot have nulls
-	null  string // the text of the last null
+
+	isNull func(cell string) bool
 }
 
 func newCells[T any, S series.Series](
-	type_ meta.BaseType, nullValues bool, parse func(cell string) (T, error),
+	tg *typeGuesser, type_ meta.BaseType, parse func(cell string) (T, error),
 	build func(data []T, nullMask []bool, makeCopy bool, ctx *enchanter.Context) S,
 ) *cells[T, S] {
-	c := &cells[T, S]{type_: type_, parse: parse, build: build}
-	if nullValues {
+	c := &cells[T, S]{type_: type_, parse: parse, build: build, isNull: tg.isNull}
+	if tg.nullTexts != nil {
 		c.nulls = []bool{}
 	}
 	return c
@@ -319,11 +345,8 @@ func newCells[T any, S series.Series](
 // except for the text of a null in a column that can have nulls.
 func (c *cells[T, S]) add(cell string) error {
 	v, err := c.parse(cell)
-	if err != nil {
-		if c.nulls == nil || cell != c.null && !nullRegex.MatchString(cell) {
-			return fmt.Errorf("%q is not of type %v", cell, c.type_)
-		}
-		c.null = cell
+	if err != nil && !c.isNull(cell) {
+		return fmt.Errorf("%q is not of type %v", cell, c.type_)
 	}
 	c.data = append(c.data, v)
 	if c.nulls != nil {
@@ -380,16 +403,16 @@ func (c *timeCells) series(ctx *enchanter.Context) (series.Series, error) {
 func (tg *typeGuesser) newColumn(t meta.BaseType, ctx *enchanter.Context) column {
 	switch t {
 	case meta.BoolType:
-		return newCells(t, tg.nullValues, tg.atoBool, series.NewSeriesBool)
+		return newCells(tg, t, tg.atoBool, series.NewSeriesBool)
 
 	case meta.IntType:
-		return newCells(t, tg.nullValues, strconv.Atoi, series.NewSeriesInt)
+		return newCells(tg, t, strconv.Atoi, series.NewSeriesInt)
 
 	case meta.Int64Type:
-		return newCells(t, tg.nullValues, func(s string) (int64, error) { return strconv.ParseInt(s, 10, 64) }, series.NewSeriesInt64)
+		return newCells(tg, t, func(s string) (int64, error) { return strconv.ParseInt(s, 10, 64) }, series.NewSeriesInt64)
 
 	case meta.Float64Type:
-		return newCells(t, tg.nullValues, func(s string) (float64, error) {
+		return newCells(tg, t, func(s string) (float64, error) {
 			v, err := strconv.ParseFloat(s, 64)
 			if err != nil {
 				v = math.NaN()
@@ -398,13 +421,13 @@ func (tg *typeGuesser) newColumn(t meta.BaseType, ctx *enchanter.Context) column
 		}, series.NewSeriesFloat64)
 
 	case meta.StringType:
-		return newCells(t, tg.nullValues, func(s string) (*string, error) { return ctx.StringPool.Put(s), nil }, series.NewSeriesStringFromPtrs)
+		return newCells(tg, t, func(s string) (*string, error) { return ctx.StringPool.Put(s), nil }, series.NewSeriesStringFromPtrs)
 
 	case meta.TimeType:
-		return &timeCells{cells: newCells(t, tg.nullValues, tg.atoTime, series.NewSeriesTime)}
+		return &timeCells{cells: newCells(tg, t, tg.atoTime, series.NewSeriesTime)}
 
 	case meta.DurationType:
-		return newCells(t, tg.nullValues, time.ParseDuration, series.NewSeriesDuration)
+		return newCells(tg, t, time.ParseDuration, series.NewSeriesDuration)
 	}
 	return nil
 }
@@ -437,6 +460,9 @@ func matchHeader(columns []series.Series, names int, ctx *enchanter.Context) ([]
 // Without a schema, the first guessDataTypeLen rows decide the types.
 func readRowData(reader RowDataProvider, nullValues bool, guessDataTypeLen int, maxLen int, schema *meta.Schema, ctx *enchanter.Context) ([]series.Series, error) {
 	tg := newTypeGuesser(nullValues)
+	if nullValues {
+		tg.nullTexts[ctx.GetNaText()] = true // the text that CsvWriter writes for a null
+	}
 	if maxLen < 0 {
 		maxLen = math.MaxInt
 	}
