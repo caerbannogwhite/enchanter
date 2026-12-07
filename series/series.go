@@ -118,9 +118,9 @@ type Series interface {
 	// Cast converts the series to a given type. An element that has no value of that
 	// type becomes null, such as the text "x" or a NaN for an integer. A float loses
 	// the digits after the point. As a number or a duration, a time is the number of
-	// nanoseconds since 1970 in UTC, which fits for the years 1677 to 2262. The cast
-	// of a text to a time is an error, because it needs a layout: see
-	// Strings.ParseTime.
+	// nanoseconds since 1970 in UTC. Before 1677 and after 2262, this number only
+	// fits in a float. The cast of a text to a time is an error, because it needs a
+	// layout: see Strings.ParseTime.
 	Cast(t meta.BaseType) Series
 	// Copy returns a series that shares nothing with this one.
 	Copy() Series

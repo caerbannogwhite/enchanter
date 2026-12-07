@@ -52,9 +52,13 @@ func floatToInt(v float64) (int, bool) {
 	return i, ok && fits
 }
 
+// floatToTime returns the time with the given number of nanoseconds since 1970.
 func floatToTime(v float64) (time.Time, bool) {
-	n, ok := floatToInt64(v)
-	return int64ToTime(n), ok
+	seconds := math.Trunc(v / 1e9)
+	if !(math.Abs(seconds) < 1<<62) { // also for NaN
+		return time.Time{}, false
+	}
+	return time.Unix(int64(seconds), int64(math.FMA(seconds, -1e9, v))).UTC(), true
 }
 
 func floatToDuration(v float64) (time.Duration, bool) {
@@ -81,7 +85,7 @@ func timeToFloat(v time.Time) (float64, bool) {
 	if n, ok := timeToInt64(v); ok {
 		return float64(n), true
 	}
-	return float64(v.Unix())*1e9 + float64(v.Nanosecond()), true
+	return math.FMA(float64(v.Unix()), 1e9, float64(v.Nanosecond())), true // rounds only once
 }
 
 func timeToDuration(v time.Time) (time.Duration, bool) {

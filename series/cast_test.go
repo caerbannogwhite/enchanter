@@ -3,6 +3,8 @@ package series
 import (
 	"fmt"
 	"math"
+	"math/big"
+	"math/rand"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +119,55 @@ func TestCast_TimesThatDoNotFit(t *testing.T) {
 		if got := NewSeriesTime([]time.Time{time.Unix(0, ns)}, nil, true, ctx).Cast(meta.Float64Type).Get(0); got != float64(ns) {
 			t.Errorf("%d nanoseconds as a float: got %v", ns, got)
 		}
+	}
+}
+
+// For the other years, the number of nanoseconds only fits in a float. This is the closest
+// float, which was not the case for a quarter of these times. The way back was null.
+func TestCast_FarTimesAsFloats(t *testing.T) {
+	ctx := enchanter.NewContext()
+	r := rand.New(rand.NewSource(1))
+	day := func(year int, month time.Month, day int) time.Time {
+		return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	}
+	times := []time.Time{day(9999, 12, 31), day(3000, 2, 28), day(1600, 2, 29), day(1, 1, 1)}
+	days := len(times)
+	times = append(times, day(100000, 1, 1), day(-5000, 1, 1))
+	for i := 0; i < 1000; i++ {
+		times = append(times,
+			time.Unix(9.3e9+r.Int63n(244e9), r.Int63n(1e9)), // the years 2264 to 9999
+			time.Unix(-62e9+r.Int63n(50e9), r.Int63n(1e9)),  // the years 5 to 1589
+		)
+	}
+
+	second := big.NewInt(1e9)
+	floats := NewSeriesTime(times, nil, true, ctx).Cast(meta.Float64Type)
+	back := floats.Cast(meta.TimeType)
+	for i, v := range times {
+		ns := new(big.Int).Mul(big.NewInt(v.Unix()), second)
+		ns.Add(ns, big.NewInt(int64(v.Nanosecond())))
+		want, _ := new(big.Float).SetInt(ns).Float64()
+		if floats.IsNull(i) || floats.Get(i) != want {
+			t.Errorf("%v as a float: expected %v, got %v", v, want, floats.Get(i))
+		}
+
+		exact, _ := big.NewFloat(want).Int(nil)
+		seconds, rest := new(big.Int).DivMod(exact, second, new(big.Int))
+		if at := time.Unix(seconds.Int64(), rest.Int64()); back.IsNull(i) || !at.Equal(back.Get(i).(time.Time)) {
+			t.Errorf("the float %v as a time: expected %v, got %v", want, at.UTC(), back.Get(i))
+		} else if i < days && !at.Equal(v) {
+			t.Errorf("%v: the float of a day must be exact, got %v", v, at.UTC())
+		}
+	}
+
+	part := NewSeriesFloat64([]float64{999999999.9999999}, nil, true, ctx) // of a nanosecond
+	if got := part.Cast(meta.TimeType).Get(0); got != time.Unix(0, 999999999).UTC() {
+		t.Errorf("999999999.9999999 as a time: got %v", got)
+	}
+
+	none := NewSeriesFloat64([]float64{math.NaN(), math.Inf(1), math.Inf(-1), 1e300, -1e300}, nil, true, ctx)
+	if got := none.Cast(meta.TimeType); got.NullCount() != 5 {
+		t.Errorf("numbers that are no time: expected nulls, got %v", got.DataAsString())
 	}
 }
 
