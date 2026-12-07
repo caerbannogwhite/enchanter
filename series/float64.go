@@ -6,7 +6,6 @@ import (
 	"slices"
 	"sort"
 	"time"
-	"unsafe"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/caerbannogwhite/enchanter"
@@ -307,7 +306,8 @@ func (s Float64s) Group() Series {
 	// Define the worker callback
 	worker := func(threadNum, start, end int, map_ map[int64][]int) {
 		for i := start; i < end; i++ {
-			map_[*(*int64)(unsafe.Pointer((&s.data[i])))] = append(map_[*(*int64)(unsafe.Pointer((&s.data[i])))], i)
+			key := int64(utils.FloatKey(s.data[i]))
+			map_[key] = append(map_[key], i)
 		}
 	}
 
@@ -317,7 +317,8 @@ func (s Float64s) Group() Series {
 			if s.IsNull(i) {
 				(*nulls) = append((*nulls), i)
 			} else {
-				map_[*(*int64)(unsafe.Pointer((&s.data[i])))] = append(map_[*(*int64)(unsafe.Pointer((&s.data[i])))], i)
+				key := int64(utils.FloatKey(s.data[i]))
+				map_[key] = append(map_[key], i)
 			}
 		}
 	}
@@ -339,7 +340,7 @@ func (s Float64s) GroupBy(partition SeriesPartition) Series {
 	}
 
 	s.partition = &SeriesFloat64Partition{
-		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) uint64 { return math.Float64bits(s.data[i]) }),
+		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) uint64 { return utils.FloatKey(s.data[i]) }),
 	}
 	return s
 }

@@ -2,10 +2,10 @@ package dataframe
 
 import (
 	"encoding/binary"
-	"math"
 	"time"
 
 	"github.com/caerbannogwhite/enchanter/series"
+	"github.com/caerbannogwhite/enchanter/utils"
 )
 
 // groupTableKind selects the keying strategy a groupTable uses, decided once
@@ -29,7 +29,7 @@ const (
 	gtSingleTime
 	gtSingleDuration
 	// gtSingleFloat64: exactly one Float64s key column, keyed by
-	// math.Float64bits(Data_[row]) in a map[uint64]int.
+	// utils.FloatKey in a map[uint64]int.
 	gtSingleFloat64
 	// gtMultiArray: 2..8 key columns, dense-coded per column (makeCellCoder)
 	// and packed into a comparable, allocation-free [8]uint64 array key.
@@ -50,7 +50,7 @@ const (
 // newGroupTable picks a groupTableKind once based on the key columns; idOf
 // dispatches on that kind. For 1 key column of a supported type, the row is
 // keyed directly off its raw cell value (no dense-coding, no allocation per
-// row: an interned *string pointer, a raw int64, or a Float64bits uint64).
+// row: an interned *string pointer, a raw int64, or the uint64 of a float).
 // For 2..8 key columns, each column is still dense-coded (makeCellCoder) but
 // the per-column codes are packed into a fixed-size comparable [8]uint64
 // array instead of a byte-buffer string, avoiding the per-row allocation
@@ -219,20 +219,7 @@ func (g *groupTable) idOf(row int) int {
 		if g.f64Col.IsNull(row) {
 			return g.nullGroup(row)
 		}
-		// Bit-identity keying, not value equality: two float bit patterns
-		// group together iff Float64bits(a) == Float64bits(b). This means a
-		// single Float64 key column groups by *bit pattern*, not by ==: every
-		// non-null NaN bit pattern groups with identical NaN bit patterns
-		// (NaN != NaN under ==, but here NaNs with the same bits DO group
-		// together), and +0.0/-0.0 are DISTINCT groups (their bit patterns
-		// differ, even though +0.0 == -0.0). This differs from the
-		// multi-key/fallback path below (see makeCellCoder's series.Float64s
-		// case), which codes Float64 via a map[float64] keyed by ==
-		// value-equality: there, +0.0 and -0.0 collapse into one group, and
-		// each NaN value compares unequal to every other value (including
-		// itself), so every non-null NaN row becomes its own singleton group.
-		// In short: float64 grouping-key semantics differ by key arity.
-		v := math.Float64bits(g.f64Col.Float64s()[row])
+		v := utils.FloatKey(g.f64Col.Float64s()[row])
 		if id, ok := g.f64Map[v]; ok {
 			return id
 		}
@@ -379,12 +366,12 @@ func makeCellCoder(col series.Series) func(int) uint64 {
 		}
 
 	case series.Float64s:
-		codes := make(map[float64]uint64, 16)
+		codes := make(map[uint64]uint64, 16)
 		return func(row int) uint64 {
 			if c.IsNull(row) {
 				return 0
 			}
-			cell := c.Float64s()[row]
+			cell := utils.FloatKey(c.Float64s()[row])
 			if v, ok := codes[cell]; ok {
 				return v
 			}

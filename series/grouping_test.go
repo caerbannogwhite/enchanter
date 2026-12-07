@@ -130,3 +130,26 @@ func Test_Group_NAs(t *testing.T) {
 		t.Error("Append to a grouped series must be an error")
 	}
 }
+
+// 0 equals -0 and a NaN equals any other NaN, in Group and in GroupBy.
+func Test_Group_ZerosAndNaNs(t *testing.T) {
+	nan, otherNaN := math.NaN(), math.Float64frombits(math.Float64bits(math.NaN())^1)
+	floats := []float64{nan, 0, 1, math.Copysign(0, -1), otherNaN, nan, math.Copysign(nan, -1)}
+	want := [][]int{{0, 4, 5, 6}, {1, 3}, {2}}
+
+	for _, nulls := range [][]bool{nil, {false}} {
+		s := NewSeriesFloat64(floats, nulls, false, ctx)
+		if got := groupRows(s.Group()); !reflect.DeepEqual(got, want) {
+			t.Errorf("Group: expected %v, got %v", want, got)
+		}
+		one := NewSeriesInt(make([]int, len(floats)), nil, false, ctx).Group()
+		if got := groupRows(s.GroupBy(one.Partition())); !reflect.DeepEqual(got, want) {
+			t.Errorf("GroupBy: expected %v, got %v", want, got)
+		}
+	}
+
+	withNull := NewSeriesFloat64([]float64{nan, 0, nan}, []bool{true, false, false}, false, ctx)
+	if want, got := [][]int{{0}, {1}, {2}}, groupRows(withNull.Group()); !reflect.DeepEqual(got, want) {
+		t.Errorf("with a null: expected %v, got %v", want, got)
+	}
+}

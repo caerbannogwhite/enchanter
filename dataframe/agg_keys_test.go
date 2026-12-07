@@ -1,6 +1,9 @@
 package dataframe
 
 import (
+	"fmt"
+	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -110,5 +113,31 @@ func TestGroupTableTimesSameInstantDifferentLocation(t *testing.T) {
 	}
 	if g.numGroups() != 1 {
 		t.Fatalf("groups = %d, want 1", g.numGroups())
+	}
+}
+
+// 0 equals -0 and a NaN equals any other NaN, as in a join. This does not depend
+// on the number of keys: one key, 2 to 8 keys and more keys have their own code.
+func TestGroupBy_ZerosAndNaNs(t *testing.T) {
+	nan, otherNaN := math.NaN(), math.Float64frombits(math.Float64bits(math.NaN())^1)
+	floats := []float64{nan, 0, 1, math.Copysign(0, -1), otherNaN, nan, math.Copysign(nan, -1)}
+	keys := []string{"f"}
+	df := NewDataFrame(enchanter.NewContext()).AddSeriesFromFloat64s("f", floats, nil, false)
+
+	for len(keys) < 10 {
+		res := df.GroupBy(keys...).Agg(Count()).Run()
+		if res.Err() != nil {
+			t.Fatal(res.Err())
+		}
+		if want, got := []string{"0", "1", "NaN"}, res.Col("f").DataAsString(); !slices.Equal(got, want) {
+			t.Errorf("%d keys: expected the groups %v, got %v", len(keys), want, got)
+		}
+		if want, got := []string{"2", "1", "4"}, res.Col("n").DataAsString(); !slices.Equal(got, want) {
+			t.Errorf("%d keys: expected the counts %v, got %v", len(keys), want, got)
+		}
+
+		name := fmt.Sprint("key ", len(keys))
+		keys = append(keys, name)
+		df = df.AddSeriesFromInt64s(name, make([]int64, len(floats)), nil, false)
 	}
 }

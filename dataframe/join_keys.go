@@ -2,11 +2,11 @@ package dataframe
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"time"
 
 	"github.com/caerbannogwhite/enchanter/series"
+	"github.com/caerbannogwhite/enchanter/utils"
 )
 
 // numberJoinRows gives every row of the two frames a number from 0 to
@@ -62,7 +62,7 @@ func numberCells(a, b series.Series) (codes []int, count int, err error) {
 	case series.Int64s:
 		codes, count = numberValues(a, b, a.Int64s(), b.(series.Int64s).Int64s(), sameValue[int64])
 	case series.Float64s:
-		codes, count = numberValues(a, b, a.Float64s(), b.(series.Float64s).Float64s(), floatKey)
+		codes, count = numberValues(a, b, a.Float64s(), b.(series.Float64s).Float64s(), utils.FloatKey)
 	case series.Strings:
 		// Equal strings share a pointer, but only within one context. A frame
 		// can hold a column of another one.
@@ -116,19 +116,6 @@ func numberValues[T any, K comparable](a, b series.Series, aData, bData []T, key
 }
 
 func sameValue[T comparable](v T) T { return v }
-
-// floatKey identifies a float by its bits, after giving 0 and -0 one
-// representation and every NaN another. A float64 map key would not do: a NaN
-// is never equal to itself.
-func floatKey(v float64) uint64 {
-	switch {
-	case v == 0:
-		return 0
-	case math.IsNaN(v):
-		return math.Float64bits(math.NaN())
-	}
-	return math.Float64bits(v)
-}
 
 // instant identifies a point in time whatever its location. UnixNano would
 // not do: it wraps around outside the years 1678 to 2262.
