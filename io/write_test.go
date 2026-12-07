@@ -111,6 +111,46 @@ func Test_IoWriters_TruncateOnOverwrite(t *testing.T) {
 	}
 }
 
+// Data that carries an error is not written. This is the state of a DataFrame
+// after a failed step, such as Select with a misspelled name. Writing it would
+// replace the file with an empty one and report success.
+func Test_IoWriters_RefuseDataWithAnError(t *testing.T) {
+	want := errors.New("column not found")
+	const original = "previous contents"
+
+	for name, write := range map[string]func(iod *IoData, path string) error{
+		"csv":      func(iod *IoData, p string) error { return iod.ToCsv().SetPath(p).Write() },
+		"json":     func(iod *IoData, p string) error { return iod.ToJson().SetPath(p).Write() },
+		"xpt":      func(iod *IoData, p string) error { return iod.ToXpt().SetPath(p).Write() },
+		"xlsx":     func(iod *IoData, p string) error { return iod.ToXlsx().SetPath(p).SetSheet("s").Write() },
+		"html":     func(iod *IoData, p string) error { return iod.ToHtml().SetPath(p).Write() },
+		"markdown": func(iod *IoData, p string) error { return iod.ToMarkdown().SetPath(p).Write() },
+		"parquet":  func(iod *IoData, p string) error { return iod.ToParquet().SetPath(p).Write() },
+		"arrow":    func(iod *IoData, p string) error { return iod.ToArrowIPC().SetPath(p).Write() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "keep")
+			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			iod := oneCellIoData()
+			iod.Error = want
+			if err := write(iod, path); !errors.Is(err, want) {
+				t.Errorf("expected the error %q, got %v", want, err)
+			}
+
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != original {
+				t.Errorf("the file was replaced by %d other bytes", len(got))
+			}
+		})
+	}
+}
+
 func truncateForMsg(s string) string {
 	if len(s) > 160 {
 		return s[:160] + "..."

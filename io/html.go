@@ -72,6 +72,10 @@ func (w *HtmlWriter) Write() error {
 		return fmt.Errorf("writeHtml: no ioData specified")
 	}
 
+	if w.ioData.Error != nil {
+		return w.ioData.Error
+	}
+
 	if w.path != "" {
 		file, err := os.Create(w.path)
 		if err != nil {

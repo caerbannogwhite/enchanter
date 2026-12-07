@@ -213,6 +213,10 @@ func (w *XlsxWriter) Write() error {
 		return fmt.Errorf("XlsxWriter: no ioData specified")
 	}
 
+	if w.ioData.Error != nil {
+		return w.ioData.Error
+	}
+
 	if w.path != "" {
 		// make sure os.O_WRONLY arg is supplies so that file is not opened in read-only mode
 		file, err := os.Create(w.path)

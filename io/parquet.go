@@ -144,6 +144,10 @@ func (w *ParquetWriter) Write() error {
 		return fmt.Errorf("ParquetWriter.Write: no data")
 	}
 
+	if w.iod.Error != nil {
+		return w.iod.Error
+	}
+
 	// Build Arrow schema and columns
 	fields := make([]arrow.Field, len(w.iod.Series))
 	cols := make([]arrow.Array, len(w.iod.Series))

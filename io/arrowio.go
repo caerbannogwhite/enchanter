@@ -133,6 +133,10 @@ func (w *ArrowIPCWriter) Write() error {
 		return fmt.Errorf("ArrowIPCWriter.Write: no data")
 	}
 
+	if w.iod.Error != nil {
+		return w.iod.Error
+	}
+
 	// Build Arrow schema and record
 	fields := make([]arrow.Field, len(w.iod.Series))
 	cols := make([]arrow.Array, len(w.iod.Series))
