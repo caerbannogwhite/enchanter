@@ -112,3 +112,32 @@ func Test_SetNull_OnAnAppendedElement(t *testing.T) {
 		}
 	}
 }
+
+// The text of a null is the NA text, whatever is stored under it. An operation
+// on texts leaves a text under the nulls of its result, and SetNullMask leaves
+// the old value.
+func Test_Null_TextIsTheNAText(t *testing.T) {
+	first := NewSeriesString([]string{"Ann", "x", "Cat"}, []bool{false, true, false}, true, ctx)
+	last := NewSeriesString([]string{"Lee", "Ray", "x"}, []bool{false, false, true}, true, ctx)
+	full := first.Add(" ").Add(last).(Strings)
+	want := []string{"Ann Lee", NA_TEXT, NA_TEXT}
+	for name, got := range map[string][]string{
+		"GetAsString":  {full.GetAsString(0), full.GetAsString(1), full.GetAsString(2)},
+		"DataAsString": full.DataAsString(),
+		"Strings":      full.Strings(),
+	} {
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("Strings.%s after Add: expected %q, got %q", name, want, got)
+		}
+	}
+
+	for name, kind := range appendKinds() {
+		s := kind.series([]int{1, 2, 3}, nil).SetNullMask([]bool{false, true, false})
+		if got := s.GetAsString(1); got != NA_TEXT {
+			t.Errorf("%s.GetAsString: expected %q for a null, got %q", name, NA_TEXT, got)
+		}
+		if got := s.DataAsString()[1]; got != NA_TEXT {
+			t.Errorf("%s.DataAsString: expected %q for a null, got %q", name, NA_TEXT, got)
+		}
+	}
+}

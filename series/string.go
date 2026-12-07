@@ -35,6 +35,9 @@ func (s Strings) ArrowArray() arrow.Array {
 
 // Get the element at index i as a string.
 func (s Strings) GetAsString(i int) string {
+	if s.IsNull(i) {
+		return enchanter.NA_TEXT
+	}
 	return *s.data[i]
 }
 

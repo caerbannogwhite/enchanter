@@ -76,7 +76,7 @@ type Series interface {
 
 	// Get the element at index i.
 	Get(i int) any
-	// Get the element at index i as a string.
+	// Get the element at index i as a string, or the NA text when it is null.
 	GetAsString(i int) string
 	// Set sets the element at index i, in place. nil makes it null, and so does
 	// a nullable value that is not valid. An NAs series cannot hold a value.
@@ -100,11 +100,12 @@ type Series interface {
 
 	// Data returns the series values as a slice: the backing storage (a
 	// view, not a copy) for every type except Strings, which builds a
-	// fresh []string holding the NA text at null positions.
+	// fresh []string. What it holds at a null position has no meaning.
 	Data() any
 	// Return the nullable data of the series.
 	DataAsNullable() any
-	// Return the data of the series as a slice of strings.
+	// Return the data of the series as a slice of strings, with the NA text at
+	// null positions.
 	DataAsString() []string
 
 	// Cast the series to a given type.
