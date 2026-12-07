@@ -18,6 +18,9 @@ import (
 // JsonReader reads the format that JsonWriter writes: an object for each
 // column, with the row numbers as keys. All numbers are read as float64, and
 // times and durations as text.
+//
+// The keys of the rows can be any text. The rows keep the order of the file. All
+// columns must have the same keys in the same order.
 type JsonReader struct {
 	path   string
 	reader io.Reader
@@ -100,6 +103,7 @@ func readJson(reader io.Reader, schema *meta.Schema, ctx *enchanter.Context) ([]
 
 	var names []string
 	var _series []series.Series
+	var rows []string // the keys of the rows
 
 	// read by column
 	for {
@@ -113,6 +117,9 @@ func readJson(reader io.Reader, schema *meta.Schema, ctx *enchanter.Context) ([]
 		switch t := token.(type) {
 		case json.Delim:
 			if t == json.Delim('}') {
+				if _, err := tokens.Token(); err != io.EOF {
+					return nil, nil, fmt.Errorf("readJson: invalid json, expected nothing after the '}' that ends the columns")
+				}
 				return names, _series, nil
 			} else {
 				return nil, nil, fmt.Errorf("readJson: invalid json, expected column name or '}'")
@@ -131,7 +138,8 @@ func readJson(reader io.Reader, schema *meta.Schema, ctx *enchanter.Context) ([]
 			return nil, nil, fmt.Errorf("readJson: invalid json, column '%s': expected '{', got '%v'", names[len(names)-1], token)
 		}
 
-		s, err := readJsonColumn(tokens, ctx)
+		var s series.Series
+		s, rows, err = readJsonColumn(tokens, rows, ctx)
 		if err != nil {
 			return nil, nil, fmt.Errorf("readJson: column '%s': %w", names[len(names)-1], err)
 		}
@@ -139,20 +147,34 @@ func readJson(reader io.Reader, schema *meta.Schema, ctx *enchanter.Context) ([]
 	}
 }
 
-// readJsonColumn reads the values of a column and the brace that ends it. The
-// values are in row order, the row numbers in the file are not used.
-func readJsonColumn(tokens *json.Decoder, ctx *enchanter.Context) (series.Series, error) {
+// readJsonColumn reads the values of a column and the brace that ends it. rows has
+// the keys that the column must have. It is nil for the first column, whose keys
+// are returned.
+func readJsonColumn(tokens *json.Decoder, rows []string, ctx *enchanter.Context) (series.Series, []string, error) {
 	values := []any{}
 	type_ := meta.NullType // until there is a value
 
+	first := rows == nil
+	if first {
+		rows = []string{}
+	}
+
 	for tokens.More() {
 		row := len(values)
-		if _, err := tokens.Token(); err != nil {
-			return nil, fmt.Errorf("row %d: %w", row, err)
+		key, err := tokens.Token()
+		if err != nil {
+			return nil, nil, fmt.Errorf("row %d: %w", row, err)
+		}
+		if first {
+			rows = append(rows, key.(string))
+		} else if row == len(rows) {
+			return nil, nil, fmt.Errorf("row %d: the first column has only %d rows", row, len(rows))
+		} else if key != rows[row] {
+			return nil, nil, fmt.Errorf("row %d: the key is %q, in the first column it is %q", row, key, rows[row])
 		}
 		value, err := tokens.Token()
 		if err != nil {
-			return nil, fmt.Errorf("row %d: %w", row, err)
+			return nil, nil, fmt.Errorf("row %d: %w", row, err)
 		}
 
 		valueType := type_
@@ -165,31 +187,34 @@ func readJsonColumn(tokens *json.Decoder, ctx *enchanter.Context) (series.Series
 		case string:
 			valueType = meta.StringType
 		default:
-			return nil, fmt.Errorf("row %d: lists and objects are not supported", row)
+			return nil, nil, fmt.Errorf("row %d: lists and objects are not supported", row)
 		}
 		if type_ == meta.NullType {
 			type_ = valueType
 		} else if type_ != valueType {
-			return nil, fmt.Errorf("row %d: expected a value of type %s, got %v", row, type_, value)
+			return nil, nil, fmt.Errorf("row %d: expected a value of type %s, got %v", row, type_, value)
 		}
 		values = append(values, value)
 	}
 	if _, err := tokens.Token(); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if len(values) != len(rows) {
+		return nil, nil, fmt.Errorf("the column has %d rows, the first one has %d", len(values), len(rows))
 	}
 
 	switch type_ {
 	case meta.BoolType:
 		data, nulls := splitNulls[bool](values)
-		return series.NewSeriesBool(data, nulls, false, ctx), nil
+		return series.NewSeriesBool(data, nulls, false, ctx), rows, nil
 	case meta.Float64Type:
 		data, nulls := splitNulls[float64](values)
-		return series.NewSeriesFloat64(data, nulls, false, ctx), nil
+		return series.NewSeriesFloat64(data, nulls, false, ctx), rows, nil
 	case meta.StringType:
 		data, nulls := splitNulls[string](values)
-		return series.NewSeriesString(data, nulls, false, ctx), nil
+		return series.NewSeriesString(data, nulls, false, ctx), rows, nil
 	default:
-		return series.NewSeriesNA(len(values), ctx), nil
+		return series.NewSeriesNA(len(values), ctx), rows, nil
 	}
 }
 
@@ -215,7 +240,10 @@ func splitNulls[T any](values []any) (data []T, nulls []bool) {
 //	{"name": {"0": "a", "1": null}}
 //
 // Times are written in the RFC 3339 format and durations as in "1h30m0s". NaN is
-// written as null. JSON has no infinity, so a column that holds one is an error.
+// written as null.
+//
+// Data that the file cannot hold is an error: an infinity, text that is not valid
+// UTF-8, a year before 0 or after 9999, and two columns with the same name.
 type JsonWriter struct {
 	path    string
 	newLine string
@@ -270,10 +298,20 @@ func (w *JsonWriter) Write() (err error) {
 		return w.ioData.Error
 	}
 
+	if err := w.ioData.checkUtf8(); err != nil {
+		return fmt.Errorf("writeJson: %w", err)
+	}
+
 	columns := make([]func(i int) any, len(w.ioData.Series))
+	names := map[string]bool{}
 	for j, s := range w.ioData.Series {
+		name := w.ioData.SeriesMeta[j].Name
+		if names[name] {
+			return fmt.Errorf("writeJson: there is more than one column '%s', a reader would keep only one of them", name)
+		}
+		names[name] = true
 		if columns[j], err = jsonValues(s); err != nil {
-			return fmt.Errorf("writeJson: column '%s': %w", w.ioData.SeriesMeta[j].Name, err)
+			return fmt.Errorf("writeJson: column '%s': %w", name, err)
 		}
 	}
 
@@ -320,7 +358,12 @@ func jsonValues(s series.Series) (func(i int) any, error) {
 
 	case series.Times:
 		data := s.Times()
-		return func(i int) any { return data[i].Format(time.RFC3339Nano) }, nil
+		for i, v := range data {
+			if year := rfc3339Zone(v).Year(); (year < 0 || year > 9999) && !s.IsNull(i) {
+				return nil, fmt.Errorf("row %d: the format of the times has no year %d", i, year)
+			}
+		}
+		return func(i int) any { return rfc3339Zone(data[i]).Format(time.RFC3339Nano) }, nil
 
 	case series.Durations:
 		data := s.Durations()
@@ -329,6 +372,15 @@ func jsonValues(s series.Series) (func(i int) any, error) {
 	default:
 		return nil, fmt.Errorf("the type %s is not supported", s.Type())
 	}
+}
+
+// rfc3339Zone returns the time in UTC when the RFC 3339 format has no way to write
+// its offset from UTC. The offset can only have hours, up to 23, and minutes.
+func rfc3339Zone(t time.Time) time.Time {
+	if _, offset := t.Zone(); offset%60 != 0 || offset <= -24*60*60 || offset >= 24*60*60 {
+		return t.UTC()
+	}
+	return t
 }
 
 func (w *JsonWriter) writeJson(columns []func(i int) any) error {

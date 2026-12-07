@@ -3,6 +3,7 @@ package io
 import (
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
@@ -153,6 +154,32 @@ func (iod *IoData) NRows() int {
 
 func (iod *IoData) NCols() int {
 	return len(iod.Series)
+}
+
+// checkTexts returns an error for the first column name or text that valid does
+// not accept. problem ends the sentence that starts with the text.
+func (iod *IoData) checkTexts(valid func(text string) bool, problem string) error {
+	for j, s := range iod.Series {
+		name := iod.SeriesMeta[j].Name
+		if !valid(name) {
+			return fmt.Errorf("the column name %q %s", name, problem)
+		}
+		texts, ok := s.(series.Strings)
+		if !ok {
+			continue
+		}
+		for i, text := range texts.Interned() {
+			if !valid(*text) && !texts.IsNull(i) {
+				return fmt.Errorf("column '%s', row %d: the text %q %s", name, i, *text, problem)
+			}
+		}
+	}
+	return nil
+}
+
+// checkUtf8 returns an error when a column name or a text is not valid UTF-8.
+func (iod *IoData) checkUtf8() error {
+	return iod.checkTexts(utf8.ValidString, "is not valid UTF-8")
 }
 
 func (iod *IoData) ToCsv() *CsvWriter {

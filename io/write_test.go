@@ -2,10 +2,12 @@ package io
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/caerbannogwhite/enchanter/series"
 )
@@ -146,6 +148,61 @@ func Test_IoWriters_RefuseDataWithAnError(t *testing.T) {
 			}
 			if string(got) != original {
 				t.Errorf("the file was replaced by %d other bytes", len(got))
+			}
+		})
+	}
+}
+
+// A writer returns an error for data that its format cannot hold. The error says
+// where the problem is, and the file keeps its contents.
+func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
+	const original = "previous contents"
+	const latin1 = "caf\xe9" // the last byte is not valid UTF-8
+
+	writers := map[string]func(iod *IoData, path string) error{
+		"json": func(iod *IoData, p string) error { return iod.ToJson().SetPath(p).Write() },
+	}
+	good := series.NewSeriesInt64([]int64{1, 2, 3}, nil, false, ctx)
+	text := func(texts ...string) series.Series { return series.NewSeriesString(texts, nil, false, ctx) }
+	times := func(year int) series.Series {
+		day := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+		return series.NewSeriesTime([]time.Time{day, time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC), day}, nil, false, ctx)
+	}
+
+	for _, c := range []struct {
+		format string
+		data   string
+		name   string // of the second column, the first one is called good
+		column series.Series
+		want   []string // parts of the error
+	}{
+		{"json", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
+		{"json", "a name that is not UTF-8", latin1, text("a", "b", "c"), []string{`"caf\xe9"`}},
+		{"json", "two columns with one name", "good", good, []string{"'good'"}},
+		{"json", "a year with five digits", "bad", times(10000), []string{"'bad'", "row 1", "10000"}},
+		{"json", "a negative year", "bad", times(-1), []string{"'bad'", "row 1", "-1"}},
+		{"json", "infinity", "bad", series.NewSeriesFloat64([]float64{1, 2, math.Inf(-1)}, nil, false, ctx), []string{"'bad'", "row 2"}},
+	} {
+		t.Run(c.format+"/"+c.data, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "keep")
+			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			iod := NewIoData(ctx)
+			iod.AddSeries(good, SeriesMeta{Name: "good"})
+			iod.AddSeries(c.column, SeriesMeta{Name: c.name})
+			err := writers[c.format](iod, path)
+			if err == nil {
+				t.Error("expected an error")
+			}
+			for _, part := range c.want {
+				if err != nil && !strings.Contains(err.Error(), part) {
+					t.Errorf("expected %s in the error, got %v", part, err)
+				}
+			}
+			if got, _ := os.ReadFile(path); string(got) != original {
+				t.Errorf("the file was replaced by %q", truncateForMsg(string(got)))
 			}
 		})
 	}

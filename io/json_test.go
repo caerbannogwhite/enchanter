@@ -7,7 +7,6 @@ import (
 	"math"
 	"math/rand"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -194,29 +193,34 @@ func Test_IoJson_FloatRoundTrip(t *testing.T) {
 	}
 }
 
-// JSON has no infinity. The writer says which cell holds one, and does so
-// before it replaces the file.
-func Test_IoJson_InfinityIsAnError(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "keep.json")
-	for _, inf := range []float64{math.Inf(1), math.Inf(-1)} {
-		if err := os.WriteFile(path, []byte("previous contents"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		good := series.NewSeriesInt64([]int64{1, 2, 3}, nil, false, ctx)
-		bad := series.NewSeriesFloat64([]float64{1, 2, inf}, nil, false, ctx)
-		err := jsonColumns(good, bad).ToJson().SetPath(path).Write()
-		if err == nil || !strings.Contains(err.Error(), "c1") || !strings.Contains(err.Error(), "row 2") {
-			t.Errorf("%v: expected an error for row 2 of column c1, got %v", inf, err)
-		}
-		if got, _ := os.ReadFile(path); string(got) != "previous contents" {
-			t.Errorf("%v: the file was replaced: %q", inf, got)
+// What is stored under a null is not part of the data. It is no problem when JSON
+// has no way to write it.
+func Test_IoJson_NullsHideTheirValue(t *testing.T) {
+	nulls := []bool{false, true}
+	back := readJsonText(t, writeJsonText(t, jsonColumns(
+		series.NewSeriesFloat64([]float64{1, math.Inf(1)}, nulls, false, ctx),
+		series.NewSeriesTime([]time.Time{time.Unix(0, 0).UTC(), time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}, nulls, false, ctx),
+	)))
+	for i, want := range []any{1.0, "1970-01-01T00:00:00Z"} {
+		if s := back.Series[i]; !s.IsNull(1) || s.Get(0) != want {
+			t.Errorf("column %d: expected %v and a null, got %v", i, want, s.DataAsString())
 		}
 	}
+}
 
-	// An infinity under a null is not in the data.
-	hidden := series.NewSeriesFloat64([]float64{1, math.Inf(1)}, []bool{false, true}, false, ctx)
-	if back := readJsonText(t, writeJsonText(t, jsonColumns(hidden))).Series[0]; !back.IsNull(1) || back.Get(0) != 1.0 {
-		t.Errorf("expected 1 and a null, got %v", back.DataAsString())
+// RFC 3339 writes the offset from UTC in hours and minutes. A time with another
+// offset, such as the local time of Rome before 1866, is written in UTC.
+func Test_IoJson_TimesKeepTheInstant(t *testing.T) {
+	times := []time.Time{}
+	for _, offset := range []int{0, 3600, -5 * 3600, 49*60 + 56, -(49*60 + 56), 1, 23*3600 + 59*60, 24 * 3600, -100 * 3600} {
+		times = append(times, time.Date(1850, 1, 1, 12, 0, 0, 1, time.FixedZone("", offset)))
+	}
+	back := readJsonText(t, writeJsonText(t, jsonColumns(series.NewSeriesTime(times, nil, false, ctx)))).Series[0]
+	for i, want := range times {
+		got, err := time.Parse(time.RFC3339, back.Get(i).(string))
+		if err != nil || !got.Equal(want) {
+			t.Errorf("expected the instant of %v, got %q, error %v", want, back.Get(i), err)
+		}
 	}
 }
 
@@ -268,13 +272,20 @@ func Test_IoJson_ReadErrors(t *testing.T) {
 		text string
 		want []string
 	}{
-		"mixed types":   {`{"a": {"0": 1}, "b": {"0": null, "1": 1, "2": "x", "3": 3}}`, []string{"'b'", "row 2"}},
+		"mixed types":   {`{"a": {"0": 1, "1": 2, "2": 3, "3": 4}, "b": {"0": null, "1": 1, "2": "x", "3": 3}}`, []string{"'b'", "row 2"}},
 		"list":          {`{"a": {"0": 1, "1": [1, 2]}}`, []string{"'a'", "row 1"}},
 		"object":        {`{"a": {"0": {"x": 1}}}`, []string{"'a'", "row 0"}},
 		"cut off":       {`{"a": {"0": 1`, []string{"'a'"}},
 		"cut off later": {`{"a": {"0": 1}`, nil},
 		"records":       {`[{"a": 1}]`, nil},
 		"empty":         {``, nil},
+
+		"rows in another order": {`{"a": {"0": 1, "1": 2}, "b": {"1": "x", "0": "y"}}`, []string{"'b'", "row 0", `"1"`, `"0"`}},
+		"other rows":            {`{"a": {"0": 1, "2": 3}, "b": {"0": "x", "1": "y"}}`, []string{"'b'", "row 1", `"1"`, `"2"`}},
+		"fewer rows":            {`{"a": {"0": 1, "1": 2}, "b": {"0": "x"}}`, []string{"'b'", "1", "2"}},
+		"more rows":             {`{"a": {"0": 1}, "b": {"0": "x", "1": "y"}}`, []string{"'b'", "row 1"}},
+		"a second object":       {`{"a": {"0": 1}} {"a": {"0": 2}}`, nil},
+		"text behind the end":   {`{"a": {"0": 1}} x`, nil},
 	} {
 		iod := NewJsonReader(ctx).SetReader(strings.NewReader(c.text)).Read()
 		if iod.Error == nil {
@@ -286,6 +297,18 @@ func Test_IoJson_ReadErrors(t *testing.T) {
 				t.Errorf("%s: expected %q in the error, got %v", name, part, iod.Error)
 			}
 		}
+	}
+}
+
+// The row keys can be any text. pandas writes the index of the frame there, which
+// has gaps after a filter.
+func Test_IoJson_ReadRowKeys(t *testing.T) {
+	iod := readJsonText(t, `{"a": {"3": 1, "x y": 2, "0": 3}, "b": {"3": "p", "x y": "q", "0": "r"}}`+"\n\n ")
+	if want, got := []string{"1", "2", "3"}, iod.Series[0].DataAsString(); !reflect.DeepEqual(got, want) {
+		t.Errorf("expected %v, got %v", want, got)
+	}
+	if want, got := []string{"p", "q", "r"}, iod.Series[1].DataAsString(); !reflect.DeepEqual(got, want) {
+		t.Errorf("expected %v, got %v", want, got)
 	}
 }
 
