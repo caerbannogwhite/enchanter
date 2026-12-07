@@ -145,6 +145,9 @@ func (r *XptReader) Read() *IoData {
 //
 // The format has 8 bytes for a name. A longer name is cut after the last character that
 // fits. Columns that have the same name then are an error.
+//
+// SAS allows 200 bytes for a text in these versions. The writer takes texts with up to
+// 32767 bytes, but SAS may not read a file with a text above 200 bytes.
 type XptWriter struct {
 	version   XptVersionType
 	byteOrder binary.ByteOrder
