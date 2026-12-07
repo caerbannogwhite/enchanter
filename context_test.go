@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 )
 
 // Goroutines that share a pool get the same address for the same text. Without
@@ -133,5 +134,15 @@ func Test_StringPool_SameTextsAtTheSameTime(t *testing.T) {
 	}
 	if pool.Len() != texts {
 		t.Errorf("expected %d texts in the pool, got %d", texts, pool.Len())
+	}
+}
+
+// The pool has its own copy of a text. A text that is a part of a longer one kept all of
+// it in memory, for example the whole row of a CSV file.
+func Test_StringPool_CopiesTheText(t *testing.T) {
+	row := strings.Repeat("1234567890,", 10) + "name"
+	text := row[len(row)-4:]
+	if got := NewStringPool().Put(text); *got != "name" || unsafe.StringData(*got) == unsafe.StringData(text) {
+		t.Errorf("expected a copy of the text, got %q with the address of the source %v", *got, unsafe.StringData(*got) == unsafe.StringData(text))
 	}
 }

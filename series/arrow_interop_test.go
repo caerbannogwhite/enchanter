@@ -1,6 +1,7 @@
 package series
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -277,5 +278,49 @@ func TestArrowArrayToSeries_NumbersThatDoNotFit(t *testing.T) {
 			t.Errorf("%v: expected %v, got %v", c.arr, c.want, s.DataAsString())
 		}
 		c.arr.Release()
+	}
+}
+
+// overwriting is an allocator that writes over the memory it gets back, as other users of
+// the memory do.
+type overwriting struct{ memory.Allocator }
+
+func (a overwriting) Free(b []byte) {
+	for i := range b {
+		b[i] = '#'
+	}
+	a.Allocator.Free(b)
+}
+
+// A series does not depend on the memory of the Arrow array that it was made from. The
+// texts did, and changed when the array was released.
+func TestArrowArrayToSeries_AfterRelease(t *testing.T) {
+	pool := overwriting{memory.NewGoAllocator()}
+	stringBuilder, largeBuilder := array.NewStringBuilder(pool), array.NewLargeStringBuilder(pool)
+	for _, b := range []interface {
+		array.Builder
+		Append(string)
+	}{stringBuilder, largeBuilder} {
+		b.Append("alpha")
+		b.AppendNull()
+		b.Append("beta")
+	}
+	intBuilder := array.NewInt64Builder(pool)
+	intBuilder.AppendValues([]int64{1, 2, 3}, []bool{true, false, true})
+
+	for want, builders := range map[string][]array.Builder{"[alpha Na beta]": {stringBuilder, largeBuilder}, "[1 Na 3]": {intBuilder}} {
+		for _, b := range builders {
+			ctx := enchanter.NewContext() // the texts must not be in the pool yet
+			arr := b.NewArray()
+			s := ArrowArrayToSeries(arr, ctx)
+			arr.Release()
+			b.Release()
+			if got := fmt.Sprint(s.DataAsString()); got != want {
+				t.Errorf("%v: expected %s after the release, got %s", b.Type(), want, got)
+			}
+			if want[1] == 'a' && fmt.Sprint(s.Eq("alpha").(Bools).Bools()) != "[true false false]" {
+				t.Errorf("%v: the text is not found after the release", b.Type())
+			}
+		}
 	}
 }

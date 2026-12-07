@@ -183,7 +183,8 @@ func (p *poolPart) add(s string, hash uint64) *string {
 		_, slot = p.find(s, hash)
 	}
 
-	entry = &poolEntry{s, hash}
+	// The text can be a part of a longer one, or be in memory that is released later.
+	entry = &poolEntry{strings.Clone(s), hash}
 	slot.Store(entry)
 	p.count++
 	return &entry.text
