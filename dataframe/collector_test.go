@@ -34,6 +34,40 @@ func TestQuantileOf(t *testing.T) {
 	}
 }
 
+// The quantile at NaN is NaN. A group with one value returned this value.
+func TestQuantileOf_NaN(t *testing.T) {
+	for _, sorted := range [][]float64{{5}, {5, 6}, {1, 2, 3}} {
+		for _, interp := range []Interpolation{Linear, Lower, Higher, Nearest, Midpoint} {
+			if got := quantileOf(sorted, math.NaN(), interp); !math.IsNaN(got) {
+				t.Errorf("%v, interpolation %v: expected NaN, got %v", sorted, interp, got)
+			}
+		}
+	}
+}
+
+// The distance or the sum of two values can be too large for a float64. The result was infinite.
+func TestQuantileOf_LargeValues(t *testing.T) {
+	for _, c := range []struct {
+		sorted []float64
+		p      float64
+		interp Interpolation
+		want   float64
+	}{
+		{[]float64{-1e308, 1e308}, 0.5, Linear, 0},
+		{[]float64{-1e308, 1e308}, 0.25, Linear, -5e307},
+		{[]float64{-1e308, 1.5e308}, 0.5, Linear, 2.5e307},
+		{[]float64{-1e308, 1e308}, 0.5, Midpoint, 0},
+		{[]float64{1e308, 1.5e308}, 0.5, Linear, 1.25e308},
+		{[]float64{1e308, 1.5e308}, 0.5, Midpoint, 1.25e308},
+		{[]float64{-1.5e308, -1e308}, 0.5, Midpoint, -1.25e308},
+		{[]float64{5e-324, 5e-324}, 0.5, Midpoint, 5e-324},
+	} {
+		if got := quantileOf(c.sorted, c.p, c.interp); math.Abs(got-c.want) > 1e-15*math.Abs(c.want) {
+			t.Errorf("%v at %v, interpolation %v: expected %v, got %v", c.sorted, c.p, c.interp, c.want, got)
+		}
+	}
+}
+
 func TestQuantileCollector(t *testing.T) {
 	c := newQuantileCollector(0.5, Linear)
 	for _, v := range []float64{4, 1, 3, 2} { // unsorted on purpose
