@@ -370,9 +370,6 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 
 		{"xlsx", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
 		{"xlsx", "a name that is not UTF-8", latin1, text("a", "b", "c"), []string{`"caf\xe9"`}},
-		{"xlsx", "text with a control character", "bad", text("a", "b\x1f", "c"), []string{"'bad'", "row 1", `"b\x1f"`}},
-		{"xlsx", "text with U+FFFF", "bad", text("a", "b", "\uffff"), []string{"'bad'", "row 2"}},
-		{"xlsx", "a name with a control character", "b\x00d", text("a", "b", "c"), []string{`"b\x00d"`}},
 		{"xlsx", "a year with five digits", "bad", times(10000), []string{"'bad'", "row 1", "10000"}},
 		{"xlsx", "a negative year", "bad", times(-1), []string{"'bad'", "row 1", "-1"}},
 		{"xlsx", "a year with five digits in UTC", "bad", one(after), []string{"'bad'", "row 1", "10000"}},

@@ -181,7 +181,7 @@ func (r *xlsxRowReader) text(cell *xlsx.Cell) string {
 			return text
 		}
 	}
-	return cell.Value
+	return unescapeXlsx(cell.Value)
 }
 
 // A numberKind says what the number in a cell stands for. This depends on the number
@@ -283,7 +283,7 @@ func readXlsx(
 	}
 	names := make([]string, len(sh.Row(header).Cells))
 	for i, cell := range sh.Row(header).Cells {
-		names[i] = cell.String()
+		names[i] = unescapeXlsx(cell.String())
 	}
 
 	xlsxRowReader := &xlsxRowReader{
@@ -313,10 +313,9 @@ func readXlsx(
 // the text of SetNaText. Without that text the cell is empty.
 //
 // Write returns an error for data that the file cannot hold: infinity, years after
-// 9999, text that is not valid UTF-8, and text with a control character other than a
-// tab or a line break. It also returns an error when Excel could not read all data. A
-// sheet has 1048576 rows, with the header, and 16384 columns. A cell has 32767
-// characters.
+// 9999, and text that is not valid UTF-8. It also returns an error when Excel could not
+// read all data. A sheet has 1048576 rows, with the header, and 16384 columns. A cell
+// has 32767 characters.
 type XlsxWriter struct {
 	path   string
 	sheet  string
@@ -392,9 +391,7 @@ func writeXlsx(ioData *IoData, writer io.Writer, sheetName string, naText string
 	if err := ioData.checkTexts(fitsInXlsxCell, fmt.Sprintf("has more than %d characters, which is the limit of a cell", xlsxMaxCharacters)); err != nil {
 		return err
 	}
-	if err := ioData.checkTexts(isXmlText, "has a character that an XLSX file cannot hold"); err != nil {
-		return err
-	}
+	naText = escapeXlsx(naText)
 
 	columns := make([]func(cell *xlsx.Cell, i int), len(ioData.Series))
 	for j, s := range ioData.Series {
@@ -414,7 +411,7 @@ func writeXlsx(ioData *IoData, writer io.Writer, sheetName string, naText string
 	// write header
 	row := sheet.AddRow()
 	for j := range columns {
-		row.AddCell().Value = ioData.nameAt(j)
+		row.AddCell().Value = escapeXlsx(ioData.nameAt(j))
 	}
 
 	// write data
@@ -453,12 +450,48 @@ func fitsInXlsxCell(text string) bool {
 	return count <= xlsxMaxCharacters
 }
 
-// isXmlText reports whether XML has all characters of the text. Most control
-// characters are not a part of XML.
-func isXmlText(text string) bool {
-	return strings.IndexFunc(text, func(r rune) bool {
+// XML does not have most control characters. An XLSX file has their number in UTF-16
+// instead: _x001F_. A text that looks like this has _x005F_ for its first underscore.
+var (
+	xlsxEscaped      = regexp.MustCompile(`(_x[0-9A-Fa-f]{4}_)+`)
+	xlsxLooksEscaped = regexp.MustCompile(`^_x[0-9A-Fa-f]{4}[_\x00-\x08\x0B\x0C\x0E-\x1F\x{FFFE}\x{FFFF}]`)
+)
+
+// escapeXlsx returns the text as it is in the file.
+func escapeXlsx(text string) string {
+	// Excel writes _x000D_ for a carriage return, but openpyxl and pandas would show this.
+	isEscaped := func(r rune) bool {
 		return r < ' ' && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF
-	}) < 0
+	}
+	if !strings.Contains(text, "_x") && strings.IndexFunc(text, isEscaped) < 0 {
+		return text
+	}
+
+	var escaped strings.Builder
+	for i, r := range text {
+		if isEscaped(r) || r == '_' && xlsxLooksEscaped.MatchString(text[i:]) {
+			fmt.Fprintf(&escaped, "_x%04X_", r)
+		} else {
+			escaped.WriteRune(r)
+		}
+	}
+	return escaped.String()
+}
+
+// unescapeXlsx is the inverse of escapeXlsx.
+func unescapeXlsx(text string) string {
+	if !strings.Contains(text, "_x") {
+		return text
+	}
+	return xlsxEscaped.ReplaceAllStringFunc(text, func(escaped string) string {
+		const length = len("_x0000_")
+		units := make([]uint16, len(escaped)/length)
+		for i := range units {
+			unit, _ := strconv.ParseUint(escaped[i*length+2:i*length+6], 16, 16)
+			units[i] = uint16(unit)
+		}
+		return string(utf16.Decode(units))
+	})
 }
 
 // xlsxCells returns a function that writes an element of the series to a cell. The
@@ -491,7 +524,7 @@ func xlsxCells(s series.Series, naText string) (func(cell *xlsx.Cell, i int), er
 
 	case series.Strings:
 		data := s.Interned()
-		return func(cell *xlsx.Cell, i int) { cell.Value = *data[i] }, nil
+		return func(cell *xlsx.Cell, i int) { cell.Value = escapeXlsx(*data[i]) }, nil
 
 	case series.Times:
 		if err := checkYears(s, time.Time.UTC, 0, 9999); err != nil {

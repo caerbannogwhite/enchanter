@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -521,6 +522,89 @@ func Test_IoXlsx_WriteTheLargestSheet(t *testing.T) {
 		path := writtenXlsx(t, series.NewSeriesString([]string{text}, nil, false, ctx))
 		if iod := FromXlsx(ctx).SetPath(path).SetSheet("s").Read(); iod.Error != nil || iod.NRows() != 1 || iod.At(0).Get(0) != text {
 			t.Errorf("a text with %d bytes: got another text, %v", len(text), iod.Error)
+		}
+	}
+}
+
+// In an XLSX file _x000D_ stands for the character with this number in UTF-16. Excel
+// writes it for the first character of a line break from Windows. It was read as text.
+func Test_IoXlsx_ReadEscapedCharacters(t *testing.T) {
+	for inFile, want := range map[string]string{
+		"a_x000D_\nb":        "a\r\nb",
+		"_x00E9_t_x00e9_":    "été",
+		"_xD83D__xDE00_!":    "😀!", // a character with two numbers
+		"_x005F_x0041_":      "_x0041_",
+		"_x0041_x0042_":      "Ax0042_",
+		"_x0041__x0042_":     "AB",
+		"_x41_":              "_x41_",
+		"_X0041_":            "_X0041_",
+		"_x0041":             "_x0041",
+		"_x00G1_":            "_x00G1_",
+		"max_x and _x_and_y": "max_x and _x_and_y",
+	} {
+		iod := FromXlsx(ctx).SetPath(xlsxFile(t, []string{inFile}, []string{inFile})).SetSheet("s").Read()
+		if iod.Error != nil {
+			t.Errorf("%q: %v", inFile, iod.Error)
+		} else if name, got := iod.SeriesMeta[0].Name, iod.At(0).Get(0); name != want || got != want {
+			t.Errorf("%q: expected %q, got the name %q and the text %q", inFile, want, name, got)
+		}
+	}
+}
+
+// Every text comes back as it was. A text such as _x0041_ was written as it is, which is
+// an A for Excel. Control characters were an error.
+func Test_IoXlsx_WriteEscapedCharacters(t *testing.T) {
+	for text, want := range map[string]string{
+		"_x0041_":                  "_x005F_x0041_",
+		"_x0041_x0042_":            "_x005F_x0041_x005F_x0042_",
+		"_x00e9__x0041":            "_x005F_x00e9__x0041",
+		"_x005F_":                  "_x005F_x005F_",
+		"_x0041\x01":               "_x005F_x0041_x0001_",
+		"\x00\x1f\ufffe":           "_x0000__x001F__xFFFE_",
+		"a_x_b _x41_":              "a_x_b _x41_", // these mean nothing
+		"_x0041\n_x0041\t_x0041\r": "_x0041\n_x0041\t_x0041\r",
+		"a\tb\nc\r\nd":             "a\tb\nc\r\nd",
+	} {
+		iod := NewIoData(ctx)
+		iod.AddSeries(series.NewSeriesString([]string{text, "x"}, []bool{false, true}, false, ctx), SeriesMeta{Name: text})
+		path := filepath.Join(t.TempDir(), "out.xlsx")
+		if err := iod.ToXlsx().SetPath(path).SetSheet("s").SetNaText(text).Write(); err != nil {
+			t.Errorf("%q: %v", text, err)
+			continue
+		}
+
+		file, err := xlsx.OpenFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, what := range []string{"the name", "the text", "the NA text"} {
+			if got := file.Sheet["s"].Cell(i, 0).Value; got != want {
+				t.Errorf("%q: expected %q as %s in the file, got %q", text, want, what, got)
+			}
+		}
+		if iod = FromXlsx(ctx).SetPath(path).SetSheet("s").Read(); iod.SeriesMeta[0].Name != text || iod.At(0).Get(0) != text {
+			t.Errorf("%q: got the name %q and the text %q back", text, iod.SeriesMeta[0].Name, iod.At(0).Get(0))
+		}
+	}
+
+	// Random texts of characters that can look like an escaped one.
+	random := rand.New(rand.NewSource(1))
+	alphabet := []rune("___xx0041Ff\x01\r\n\uffffé😀")
+	texts := make([]string, 20_000)
+	for i := range texts {
+		text := []rune("|") // a text can look like a number otherwise
+		for n := random.Intn(20); n > 0; n-- {
+			text = append(text, alphabet[random.Intn(len(alphabet))])
+		}
+		texts[i] = string(text)
+	}
+	iod := FromXlsx(ctx).SetPath(writtenXlsx(t, series.NewSeriesString(texts, nil, false, ctx))).SetSheet("s").Read()
+	if iod.Error != nil {
+		t.Fatal(iod.Error)
+	}
+	for i, got := range iod.At(0).(series.Strings).Strings() {
+		if got != texts[i] {
+			t.Fatalf("expected %q, got %q", texts[i], got)
 		}
 	}
 }
