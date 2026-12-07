@@ -24,6 +24,9 @@ func quantileOf(sorted []float64, p float64, interp Interpolation) float64 {
 	if p >= 1 {
 		return sorted[n-1]
 	}
+	if math.IsNaN(p) {
+		return p
+	}
 	rank := p * float64(n-1)
 	lo := int(math.Floor(rank))
 	hi := int(math.Ceil(rank))
@@ -40,7 +43,11 @@ func quantileOf(sorted []float64, p float64, interp Interpolation) float64 {
 	case Midpoint:
 		return (sorted[lo] + sorted[hi]) / 2
 	default: // Linear
-		return sorted[lo] + (sorted[hi]-sorted[lo])*frac
+		a, b := sorted[lo], sorted[hi]
+		if a == b || math.IsInf(a, -1) && !math.IsInf(b, 1) {
+			return a // the formula gives NaN when a is infinite
+		}
+		return a + (b-a)*frac
 	}
 }
 
