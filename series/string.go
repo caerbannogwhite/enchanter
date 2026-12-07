@@ -354,24 +354,27 @@ func (gp *SeriesStringPartition) GetMap() map[int64][]int {
 
 func (s Strings) Group() Series {
 
+	// Equal texts have the same address in the string pool.
+	address := func(i int) int64 {
+		return int64(uintptr(unsafe.Pointer(s.data[i])))
+	}
+
 	// Define the worker callback
 	worker := func(threadNum, start, end int, map_ map[int64][]int) {
-		var ptr unsafe.Pointer
 		for i := start; i < end; i++ {
-			ptr = unsafe.Pointer(s.data[i])
-			map_[(*(*int64)(unsafe.Pointer(&ptr)))] = append(map_[(*(*int64)(unsafe.Pointer(&ptr)))], i)
+			key := address(i)
+			map_[key] = append(map_[key], i)
 		}
 	}
 
 	// Define the worker callback for nulls
 	workerNulls := func(threadNum, start, end int, map_ map[int64][]int, nulls *[]int) {
-		var ptr unsafe.Pointer
 		for i := start; i < end; i++ {
 			if s.IsNull(i) {
 				(*nulls) = append((*nulls), i)
 			} else {
-				ptr = unsafe.Pointer(s.data[i])
-				map_[(*(*int64)(unsafe.Pointer(&ptr)))] = append(map_[(*(*int64)(unsafe.Pointer(&ptr)))], i)
+				key := address(i)
+				map_[key] = append(map_[key], i)
 			}
 		}
 	}
