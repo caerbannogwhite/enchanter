@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/caerbannogwhite/enchanter"
@@ -90,6 +91,18 @@ func (r *ArrowIPCReader) Read() *IoData {
 		}
 	}
 
+	// A file without record batches has columns too. Their types are in the schema.
+	if reader.NumRecords() == 0 {
+		for _, field := range schema.Fields() {
+			s := emptySeries(field.Type, r.alloc, r.ctx)
+			if s.Err() != nil {
+				iod.Error = fmt.Errorf("ArrowIPCReader.Read: column %q: %w", field.Name, s.Err())
+				return iod
+			}
+			allSeries = append(allSeries, s)
+		}
+	}
+
 	// Build IoData
 	for j := 0; j < schema.NumFields(); j++ {
 		name := schema.Field(j).Name
@@ -102,6 +115,21 @@ func (r *ArrowIPCReader) Read() *IoData {
 	iod.FileMeta.FileFormat = FILE_FORMAT_ARROW_IPC
 
 	return iod
+}
+
+// emptySeries returns a series without elements for an Arrow type.
+func emptySeries(dataType arrow.DataType, alloc memory.Allocator, ctx *enchanter.Context) (empty series.Series) {
+	defer func() {
+		// arrow-go panics when it has no builder. The library does not support these types.
+		if recover() != nil {
+			empty = series.NewSeriesError("unsupported Arrow type " + dataType.Name())
+		}
+	}()
+	builder := array.NewBuilder(alloc, dataType)
+	defer builder.Release()
+	values := builder.NewArray()
+	defer values.Release()
+	return series.ArrowArrayToSeries(values, ctx)
 }
 
 ////////////////////////			ARROW IPC WRITER
