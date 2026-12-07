@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
@@ -90,57 +91,57 @@ func (w *MarkDownWriter) Write() error {
 	return nil
 }
 
+// markdownEscaper keeps a text inside its cell. A | would end the cell and a line
+// break would end the row.
+var markdownEscaper = strings.NewReplacer(`\`, `\\`, "|", `\|`, "\r\n", "<br>", "\n", "<br>", "\r", "<br>")
+
 func writeMarkDown(ioData *IoData, writer io.Writer, header, index bool, naText string) error {
-	buff := ""
+	var buff strings.Builder
 	if header {
-		buff += "|"
+		buff.WriteString("|")
 		if index {
-			buff += " |"
+			buff.WriteString(" |")
 		}
 
 		for _, col := range ioData.SeriesMeta {
-			buff += "**" + col.Name + "**|"
+			buff.WriteString("**" + markdownEscaper.Replace(col.Name) + "**|")
 		}
-		buff += "\n"
+		buff.WriteString("\n")
 	}
 
-	buff += "|"
+	buff.WriteString("|")
 	if index {
-		buff += "----:|"
+		buff.WriteString("----:|")
 	}
 
-	for i := range ioData.SeriesMeta {
-		switch ioData.Types()[i].GetDefaultJustification() {
+	for _, t := range ioData.Types() {
+		switch t.GetDefaultJustification() {
 		case meta.JUSTIFY_LEFT:
-			buff += ":----|"
+			buff.WriteString(":----|")
 		case meta.JUSTIFY_RIGHT:
-			buff += "----:|"
+			buff.WriteString("----:|")
 		case meta.JUSTIFY_CENTER:
-			buff += ":---:|"
+			buff.WriteString(":---:|")
 		}
 	}
-	buff += "\n"
+	buff.WriteString("\n")
 
 	for i := 0; i < ioData.NRows(); i++ {
-		buff += "|"
+		buff.WriteString("|")
 		if index {
-			buff += fmt.Sprintf("%d|", i)
+			fmt.Fprintf(&buff, "%d|", i)
 		}
 
-		for j := 0; j < ioData.NCols(); j++ {
-			if ioData.At(j).IsNull(i) {
-				buff += naText + "|"
-			} else {
-				buff += ioData.At(j).GetAsString(i) + "|"
+		for _, s := range ioData.Series {
+			text := naText
+			if !s.IsNull(i) {
+				text = s.GetAsString(i)
 			}
+			buff.WriteString(markdownEscaper.Replace(text) + "|")
 		}
-		buff += "\n"
+		buff.WriteString("\n")
 	}
 
-	_, err := writer.Write([]byte(buff))
-	if err != nil {
-		return err
-	}
-
-	return nil
+	_, err := io.WriteString(writer, buff.String())
+	return err
 }
