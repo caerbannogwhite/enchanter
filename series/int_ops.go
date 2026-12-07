@@ -8,10 +8,11 @@ import (
 )
 
 func (s Ints) Neg() Series {
+	result := make([]int, len(s.data))
 	for i, v := range s.data {
-		s.data[i] = -v
+		result[i] = -v
 	}
-	return s
+	return Ints{isNullable: s.isNullable, nullMask: copyMask(s.nullMask), data: result, ctx: s.ctx}
 }
 
 func (s Ints) And(other any) Series {

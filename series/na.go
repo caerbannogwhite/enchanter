@@ -621,8 +621,7 @@ func (s NAs) ArrowArray() arrow.Array {
 
 // Coalesce fills the null elements of the series with the corresponding
 // elements of other. Every element of NAs is null, so the result is the
-// other operand: broadcast when it is a scalar, unchanged when the lengths
-// match. The returned series may share the operand's storage.
+// other operand: broadcast when it is a scalar, a copy when the lengths match.
 func (s NAs) Coalesce(other any) Series {
 	var otherSeries Series
 	if o, ok := other.(Series); ok {
@@ -641,7 +640,7 @@ func (s NAs) Coalesce(other any) Series {
 
 	switch {
 	case otherSeries.Len() == s.Len() || s.Len() == 1:
-		return otherSeries
+		return otherSeries.Copy()
 	case otherSeries.Len() == 1:
 		// Broadcast the scalar to the receiver's length.
 		indices := make([]int, s.Len())

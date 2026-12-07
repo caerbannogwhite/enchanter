@@ -180,7 +180,7 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -195,7 +195,7 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -210,13 +210,13 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.Float64Type:
-		return s
+		return s.Copy()
 
 	case meta.StringType:
 		data := make([]*string, len(s.data))
@@ -238,7 +238,7 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -253,7 +253,7 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -268,7 +268,7 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}

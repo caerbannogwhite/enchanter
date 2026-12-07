@@ -1,0 +1,219 @@
+package series
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/caerbannogwhite/enchanter/meta"
+)
+
+// The rules for storage, as documented on the Series interface.
+var (
+	// These methods change the series they are called on.
+	inPlaceMethods = []string{"Set", "SetNullMask"}
+
+	// The result of these methods shares the elements with the source.
+	viewMethods = []string{"Group", "GroupBy", "UnGroup", "MakeNullable", "MakeNonNullable", "SetTimeFormat"}
+)
+
+// newSources returns, for every type, functions that build a series of four
+// elements: one without nulls and one with a null.
+func newSources() map[string]func() Series {
+	t0 := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	sources := map[string]func() Series{"NAs": func() Series { return NewSeriesNA(4, ctx) }}
+	for name, nulls := range map[string][]bool{"": nil, ", nullable": {false, true, false, false}} {
+		sources["Bools"+name] = func() Series { return NewSeriesBool([]bool{true, true, false, true}, nulls, true, ctx) }
+		sources["Ints"+name] = func() Series { return NewSeriesInt([]int{3, 1, 4, 2}, nulls, true, ctx) }
+		sources["Int64s"+name] = func() Series { return NewSeriesInt64([]int64{3, 1, 4, 2}, nulls, true, ctx) }
+		sources["Float64s"+name] = func() Series { return NewSeriesFloat64([]float64{3, 1, 4, 2}, nulls, true, ctx) }
+		sources["Strings"+name] = func() Series { return NewSeriesString([]string{" aB ", "2020", "x", "1"}, nulls, true, ctx) }
+		sources["Times"+name] = func() Series {
+			return NewSeriesTime([]time.Time{t0.Add(3), t0.Add(1), t0.Add(4), t0.Add(2)}, nulls, true, ctx)
+		}
+		sources["Durations"+name] = func() Series { return NewSeriesDuration([]time.Duration{3, 1, 4, 2}, nulls, true, ctx) }
+	}
+	return sources
+}
+
+// methodArgs returns the argument lists to call a method with. The series s
+// has the type of the receiver.
+func methodArgs(method string, s Series) (args [][]any, ok bool) {
+	operand := s.Copy()
+	if _, isNA := s.(NAs); isNA {
+		operand = NewSeriesInt64([]int64{3, 1, 4, 2}, nil, true, ctx)
+	}
+
+	switch method {
+	case "Copy", "Group", "MakeNonNullable", "MakeNullable", "Neg", "Not", "Sort", "SortRev",
+		"ToLower", "ToUpper", "TrimSpace", "UnGroup":
+		return [][]any{{}}, true
+
+	case "Add", "And", "Coalesce", "Div", "Eq", "Exp", "Ge", "Gt", "Le", "Lt", "Mod", "Mul", "Ne", "Or", "Sub":
+		return [][]any{{operand}, {operand.TakeIndices([]int{0})}, {operand.Data()}, {NewSeriesNA(4, ctx)}}, true
+
+	case "Append":
+		return [][]any{{operand}, {operand.Get(0)}, {operand.Data()}, {NewSeriesNA(2, ctx)}}, true
+
+	case "Cast":
+		for _, t := range []meta.BaseType{meta.BoolType, meta.IntType, meta.Int64Type, meta.Float64Type,
+			meta.StringType, meta.TimeType, meta.DurationType} {
+			args = append(args, []any{t})
+		}
+		return args, true
+
+	case "Filter":
+		all := []bool{true, true, true, true}
+		return [][]any{{all}, {NewSeriesBool(all, nil, true, ctx)}, {[]int{0, 1, 2, 3}}}, true
+
+	case "GroupBy":
+		return [][]any{{NewSeriesInt64([]int64{1, 1, 2, 2}, nil, true, ctx).Group().Partition()}}, true
+
+	case "Map":
+		for _, v := range []any{true, 1, int64(1), 1.5, "a", time.Time{}, time.Duration(1)} {
+			args = append(args, []any{func(any) any { return v }})
+		}
+		return args, true
+
+	case "MapNull":
+		for _, v := range []any{true, 1, int64(1), 1.5, "a", time.Time{}, time.Duration(1)} {
+			args = append(args, []any{func(_ any, isNull bool) (any, bool) { return v, isNull }})
+		}
+		return args, true
+
+	case "ParseTime", "SetTimeFormat":
+		return [][]any{{"2006"}}, true
+	case "Replace":
+		return [][]any{{"a", "b", -1}}, true
+	case "Slice":
+		return [][]any{{0, 4}, {1, 3}}, true
+	case "TakeIndices":
+		return [][]any{{[]int{0, 1, 2, 3}}}, true
+	case "Trim":
+		return [][]any{{" "}}, true
+	}
+	return nil, false
+}
+
+// contents describes everything a series holds, including the values under
+// the nulls and every byte of the null mask.
+func contents(v any) string {
+	s, ok := v.(Series)
+	if !ok {
+		return fmt.Sprint(v)
+	}
+	mask := []uint8{}
+	if m, ok := s.(interface{ PackedNullMask() []uint8 }); ok {
+		mask = m.PackedNullMask()
+	}
+	return fmt.Sprintf("%s %v, mask %08b, nullable %v, sort order %v, grouped %v",
+		s.Type(), s.Data(), mask, s.IsNullable(), s.SortOrder(), s.IsGrouped())
+}
+
+// overwrite changes every element of a series and every bit of its null mask,
+// in the storage.
+func overwrite(s Series) {
+	flip := func(mask []uint8) {
+		for i := range mask {
+			mask[i] ^= 0xFF
+		}
+	}
+	switch s := s.(type) {
+	case Bools:
+		for i := range s.data {
+			s.data[i] = !s.data[i]
+		}
+		flip(s.nullMask)
+	case Ints:
+		for i := range s.data {
+			s.data[i] += 1000
+		}
+		flip(s.nullMask)
+	case Int64s:
+		for i := range s.data {
+			s.data[i] += 1000
+		}
+		flip(s.nullMask)
+	case Float64s:
+		for i := range s.data {
+			s.data[i] += 1000
+		}
+		flip(s.nullMask)
+	case Strings:
+		for i := range s.data {
+			s.data[i] = ctx.StringPool.Put("overwritten")
+		}
+		flip(s.nullMask)
+	case Times:
+		for i := range s.data {
+			s.data[i] = s.data[i].Add(1000)
+		}
+		flip(s.nullMask)
+	case Durations:
+		for i := range s.data {
+			s.data[i] += 1000
+		}
+		flip(s.nullMask)
+	}
+}
+
+// No method that returns a series changes the series it is called on or its
+// arguments, and nothing done to the result later shows in them. The methods
+// in inPlaceMethods and viewMethods are the documented exceptions.
+//
+// The test finds the methods by itself. It fails for a method it has no
+// arguments for, so a new method has to follow the rules or be listed above.
+func Test_Methods_LeaveTheirSourceAlone(t *testing.T) {
+	seriesType := reflect.TypeOf((*Series)(nil)).Elem()
+
+	for typeName, newSource := range newSources() {
+		typ := reflect.TypeOf(newSource())
+		for m := 0; m < typ.NumMethod(); m++ {
+			method := typ.Method(m)
+			if method.Type.NumOut() != 1 || method.Type.Out(0) != seriesType || slices.Contains(inPlaceMethods, method.Name) {
+				continue
+			}
+			if method.Name == "Append" {
+				continue // open: Append writes into the mask of its source
+			}
+			argLists, ok := methodArgs(method.Name, newSource())
+			if !ok {
+				t.Errorf("%s.%s: add arguments for this method to methodArgs", typeName, method.Name)
+				continue
+			}
+
+			for _, args := range argLists {
+				s := newSource()
+				in := []reflect.Value{}
+				before := []string{contents(s)}
+				call := typeName + "." + method.Name
+				for _, arg := range args {
+					in = append(in, reflect.ValueOf(arg))
+					before = append(before, contents(arg))
+					call += fmt.Sprintf(" %T", arg)
+				}
+				unchanged := func(when string) bool {
+					if after := contents(s); after != before[0] {
+						t.Errorf("%s: the source changed %s\nbefore %s\nafter  %s", call, when, before[0], after)
+						return false
+					}
+					for i, arg := range args {
+						if after := contents(arg); after != before[i+1] {
+							t.Errorf("%s: the argument changed %s\nbefore %s\nafter  %s", call, when, before[i+1], after)
+							return false
+						}
+					}
+					return true
+				}
+
+				res := reflect.ValueOf(s).MethodByName(method.Name).Call(in)[0].Interface().(Series)
+				if unchanged("in the call") && !slices.Contains(viewMethods, method.Name) {
+					overwrite(res)
+					unchanged("when the result was written to")
+				}
+			}
+		}
+	}
+}

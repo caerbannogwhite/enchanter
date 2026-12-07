@@ -129,7 +129,7 @@ func (s Times) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -144,7 +144,7 @@ func (s Times) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -159,7 +159,7 @@ func (s Times) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -185,13 +185,13 @@ func (s Times) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.TimeType:
-		return s
+		return s.Copy()
 
 	case meta.DurationType:
 		data := make([]time.Duration, len(s.data))
@@ -203,7 +203,7 @@ func (s Times) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}

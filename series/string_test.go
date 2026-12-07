@@ -1030,3 +1030,23 @@ func Test_SeriesString_AppendNAs(t *testing.T) {
 		t.Error("nulls must stay null through the concatenation")
 	}
 }
+
+// The string operations leave a null alone. Data shows the NA text for it, as
+// its doc comment says, and not a changed version of the text.
+func Test_SeriesString_OperationsSkipNulls(t *testing.T) {
+	s := NewSeriesString([]string{" ab ", ""}, []bool{false, true}, true, ctx)
+	for name, c := range map[string]struct {
+		got  Series
+		want string
+	}{
+		"ToUpper":   {s.ToUpper(), " AB "},
+		"ToLower":   {s.ToLower(), " ab "},
+		"TrimSpace": {s.TrimSpace(), "ab"},
+		"Trim":      {s.Trim(" aN"), "b"},
+		"Replace":   {s.Replace("a", "x", -1), " xb "},
+	} {
+		if data := c.got.Data().([]string); data[0] != c.want || data[1] != NA_TEXT || !c.got.IsNull(1) {
+			t.Errorf("%s: expected [%q %q] with a null at 1, got %q, nulls %v", name, c.want, NA_TEXT, data, c.got.NullMask())
+		}
+	}
+}

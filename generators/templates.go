@@ -475,7 +475,7 @@ func (s {{.SeriesName}}) Map(f enchanter.MapFunc) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -490,7 +490,7 @@ func (s {{.SeriesName}}) Map(f enchanter.MapFunc) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -505,7 +505,7 @@ func (s {{.SeriesName}}) Map(f enchanter.MapFunc) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -520,7 +520,7 @@ func (s {{.SeriesName}}) Map(f enchanter.MapFunc) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -535,7 +535,7 @@ func (s {{.SeriesName}}) Map(f enchanter.MapFunc) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -550,7 +550,7 @@ func (s {{.SeriesName}}) Map(f enchanter.MapFunc) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -565,7 +565,7 @@ func (s {{.SeriesName}}) Map(f enchanter.MapFunc) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}

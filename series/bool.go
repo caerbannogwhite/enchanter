@@ -113,7 +113,7 @@ func (s Bools) DataAsString() []string {
 func (s Bools) Cast(t meta.BaseType) Series {
 	switch t {
 	case meta.BoolType:
-		return s
+		return s.Copy()
 
 	case meta.IntType:
 		data := make([]int, len(s.data))
@@ -127,7 +127,7 @@ func (s Bools) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -144,7 +144,7 @@ func (s Bools) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -161,7 +161,7 @@ func (s Bools) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -197,7 +197,7 @@ func (s Bools) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}

@@ -53,6 +53,12 @@ func binaryNullMask(aNullable bool, aMask []uint8, aScalar bool, bNullable bool,
 	}
 }
 
+// copyMask returns the null mask of a result that has the nulls of its source.
+// The mask cannot be shared: SetNullMask and Set change it in place.
+func copyMask(mask []uint8) []uint8 {
+	return append(make([]uint8, 0, len(mask)), mask...)
+}
+
 // naOperandNullMask builds the null mask of a Coalesce whose other operand
 // is NAs. Coalesce is the one operation whose result stays typed with an NA
 // operand, since it exists to replace nulls: the result carries a copy of

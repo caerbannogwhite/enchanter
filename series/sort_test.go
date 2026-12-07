@@ -112,6 +112,9 @@ func Test_SortOrder_FollowsTheElements(t *testing.T) {
 		{"Filter by indices out of order", sorted.Filter([]int{1, 0}), none},
 		{"SetNullMask", sorted.Copy().SetNullMask([]bool{true, false, false, false}), none},
 		{"MakeNonNullable, the null holds a 0", sorted.MakeNonNullable(), none},
+		{"Neg", sorted.(Int64s).Neg(), none},
+		{"Not", NewSeriesBool([]bool{true, false}, nil, true, ctx).Sort().Not(), none},
+		{"ToUpper, B comes before a", NewSeriesString([]string{"a", "B"}, nil, true, ctx).Sort().(Strings).ToUpper(), none},
 		{"durations as text, 10s comes before 2s", spans.Cast(meta.StringType), none},
 		{"times as text, 01/02/2020 comes before 31/01/2020", days.Cast(meta.StringType), none},
 	} {

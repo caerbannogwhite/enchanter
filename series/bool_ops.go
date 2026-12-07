@@ -9,11 +9,11 @@ import (
 
 // Not performs logical NOT operation on series
 func (s Bools) Not() Series {
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = !s.data[i]
+	result := make([]bool, len(s.data))
+	for i, v := range s.data {
+		result[i] = !v
 	}
-
-	return s
+	return Bools{isNullable: s.isNullable, nullMask: copyMask(s.nullMask), data: result, ctx: s.ctx}
 }
 
 func (s Bools) All() bool {

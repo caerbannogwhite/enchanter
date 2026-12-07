@@ -118,7 +118,7 @@ func (s Durations) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -133,7 +133,7 @@ func (s Durations) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -148,7 +148,7 @@ func (s Durations) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -174,7 +174,7 @@ func (s Durations) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}

@@ -291,7 +291,7 @@ func (s Strings) Cast(t meta.BaseType) Series {
 		}
 
 	case meta.StringType:
-		return s
+		return s.Copy()
 
 	case meta.TimeType:
 		return Errors{"Strings.Cast: cannot cast to Time, use Strings.ParseTime(layout) instead"}
@@ -460,62 +460,58 @@ func (s Strings) SortRev() Series {
 
 ////////////////////////			STRING OPERATIONS
 
+// mapStrings returns a new series with f applied to the elements that are not
+// null. A null element keeps the NA text it holds.
+func (s Strings) mapStrings(f func(string) string) Series {
+	data := make([]*string, len(s.data))
+	for i, v := range s.data {
+		if s.IsNull(i) {
+			data[i] = v
+		} else {
+			data[i] = s.ctx.StringPool.Put(f(*v))
+		}
+	}
+	return Strings{isNullable: s.isNullable, nullMask: copyMask(s.nullMask), data: data, ctx: s.ctx}
+}
+
+// ToUpper returns a new series with the elements in upper case.
 func (s Strings) ToUpper() Series {
 	if s.partition != nil {
 		return Errors{"Strings.ToUpper() not supported on grouped Series"}
 	}
-
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = s.ctx.StringPool.Put(strings.ToUpper(*s.data[i]))
-	}
-
-	return s
+	return s.mapStrings(strings.ToUpper)
 }
 
+// ToLower returns a new series with the elements in lower case.
 func (s Strings) ToLower() Series {
 	if s.partition != nil {
 		return Errors{"Strings.ToLower() not supported on grouped Series"}
 	}
-
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = s.ctx.StringPool.Put(strings.ToLower(*s.data[i]))
-	}
-
-	return s
+	return s.mapStrings(strings.ToLower)
 }
 
+// TrimSpace returns a new series without the white space around the elements.
 func (s Strings) TrimSpace() Series {
 	if s.partition != nil {
 		return Errors{"Strings.TrimSpace() not supported on grouped Series"}
 	}
-
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = s.ctx.StringPool.Put(strings.TrimSpace(*s.data[i]))
-	}
-
-	return s
+	return s.mapStrings(strings.TrimSpace)
 }
 
+// Trim returns a new series without the characters of cutset around the
+// elements.
 func (s Strings) Trim(cutset string) Series {
 	if s.partition != nil {
 		return Errors{"Strings.Trim() not supported on grouped Series"}
 	}
-
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = s.ctx.StringPool.Put(strings.Trim(*s.data[i], cutset))
-	}
-
-	return s
+	return s.mapStrings(func(v string) string { return strings.Trim(v, cutset) })
 }
 
+// Replace returns a new series with the first n occurrences of old in each
+// element replaced by new, or all of them when n is negative.
 func (s Strings) Replace(old, new string, n int) Series {
 	if s.partition != nil {
 		return Errors{"Strings.Replace() not supported on grouped Series"}
 	}
-
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = s.ctx.StringPool.Put(strings.Replace(*s.data[i], old, new, n))
-	}
-
-	return s
+	return s.mapStrings(func(v string) string { return strings.Replace(v, old, new, n) })
 }

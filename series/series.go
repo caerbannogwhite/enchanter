@@ -10,6 +10,24 @@ import (
 	"github.com/caerbannogwhite/enchanter/meta"
 )
 
+// Series is a column: elements of one type, some of which can be null.
+//
+// A method that returns a series returns a new one. It does not change the
+// series it is called on or its arguments, and nothing done to the result
+// later shows in them. These are the exceptions:
+//
+//   - Set and SetNullMask change the series in place, and so does writing to
+//     the slice Data returns. Everything that shares the elements shows the
+//     change. Continue with the series they return: it can have a null mask
+//     the other one does not have.
+//   - Group, GroupBy, UnGroup, MakeNullable, MakeNonNullable and
+//     Times.SetTimeFormat return a series that shares the elements of the
+//     source.
+//   - A constructor that is called with makeCopy false uses the slice it is
+//     given. A DataFrame uses the series it is given, and frames made by
+//     Select, AddSeries or Replace share their columns.
+//
+// Copy returns a series that shares nothing.
 type Series interface {
 	// Basic accessors.
 
@@ -46,7 +64,8 @@ type Series interface {
 	// mask is stored bit-packed, so every call allocates and walks the
 	// series: this is not a cheap getter.
 	NullMask() []bool
-	// Set the null mask of the series.
+	// SetNullMask sets which elements are null, in place when the series is
+	// nullable.
 	SetNullMask(mask []bool) Series
 	// Make the series nullable.
 	MakeNullable() Series
@@ -57,7 +76,7 @@ type Series interface {
 	Get(i int) any
 	// Get the element at index i as a string.
 	GetAsString(i int) string
-	// Set the element at index i.
+	// Set sets the element at index i, in place.
 	Set(i int, v any) Series
 	// Slice returns the elements in the half-open interval [start, end).
 	Slice(start, end int) Series
@@ -83,7 +102,7 @@ type Series interface {
 
 	// Cast the series to a given type.
 	Cast(t meta.BaseType) Series
-	// Copy the series.
+	// Copy returns a series that shares nothing with this one.
 	Copy() Series
 
 	// Series operations.
