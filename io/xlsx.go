@@ -29,6 +29,9 @@ import (
 // format of the cell says that it is a date. It is read as a time, exact to the
 // millisecond. A time of day without a date and a number of hours, such as 36:30 in a
 // cell with the format [h]:mm, are read as text: 36:30:00.
+//
+// The table ends at the last row and at the last column that have a name or a value. A
+// column with values and without a name in the header has an empty name.
 type XlsxReader struct {
 	path             string
 	sheet            string
@@ -122,41 +125,33 @@ func (r *XlsxReader) Read() *IoData {
 }
 
 type xlsxRowReader struct {
-	sh       *xlsx.Sheet
-	row      int
+	rows     []*xlsx.Row
+	row      int // the next row
 	cols     int
 	date1904 bool                  // the days of a date count from 1904, not from 1900
 	kinds    map[string]numberKind // by number format
 }
 
 func (r *xlsxRowReader) Read() ([]string, error) {
-	if r.row >= r.sh.MaxRow {
+	if r.row >= len(r.rows) {
 		return nil, io.EOF
 	}
 
-	cells := r.sh.Row(r.row).Cells
+	cells := r.rows[r.row].Cells
 	r.row++
 
-	values := make([]string, len(cells))
-	for i, cell := range cells {
+	values := make([]string, r.cols)
+	for i, cell := range cells[:min(len(cells), r.cols)] {
 		values[i] = r.text(cell)
 	}
-
-	if len(values) < r.cols {
-		for i := len(values); i < r.cols; i++ {
-			values = append(values, "")
-		}
-	}
-
-	// A sheet often has empty cells to the right of the table.
-	for last := len(values) - 1; last >= r.cols; last-- {
-		if values[last] != "" {
-			return nil, fmt.Errorf("row %d: there is a value in column %d, but the header has %d columns", r.row, last+1, r.cols)
-		}
-		values = values[:last]
-	}
-
 	return values, nil
+}
+
+// isEmptyXlsxCell reports whether the cell has no value. XlsxWriter makes a text cell
+// without a text for a null, and this is a value. Cells that are not in the file have no
+// number format.
+func isEmptyXlsxCell(cell *xlsx.Cell) bool {
+	return cell.Value == "" && (cell.Type() != xlsx.CellTypeString || cell.NumFmt == "")
 }
 
 // position gives the name that the cell has in a spreadsheet, such as B7.
@@ -277,22 +272,31 @@ func readXlsx(
 		return nil, nil, fmt.Errorf("Sheet %s not found", sheet)
 	}
 
-	if rows < 0 {
-		rows = sh.MaxRow
+	if header < 0 || header > 0 && header >= len(sh.Rows) {
+		return nil, nil, fmt.Errorf("readXlsx: SetHeader(%d): the sheet has %d rows, and the first one is 0", header, len(sh.Rows))
 	}
 
-	if header < 0 || header > 0 && header >= sh.MaxRow {
-		return nil, nil, fmt.Errorf("readXlsx: SetHeader(%d): the sheet has %d rows, and the first one is 0", header, sh.MaxRow)
+	// The sheet can have more cells than the table, because they have a format.
+	lastRow, cols := header, 0
+	for i := header; i < len(sh.Rows) && (rows < 0 || i-header <= rows); i++ {
+		for j, cell := range sh.Rows[i].Cells {
+			if !isEmptyXlsxCell(cell) {
+				lastRow, cols = i, max(cols, j+1)
+			}
+		}
 	}
-	names := make([]string, len(sh.Row(header).Cells))
-	for i, cell := range sh.Row(header).Cells {
-		names[i] = unescapeXlsx(cell.String())
+
+	names := make([]string, cols)
+	if cols > 0 {
+		for j, cell := range sh.Rows[header].Cells[:min(len(sh.Rows[header].Cells), cols)] {
+			names[j] = unescapeXlsx(cell.String())
+		}
 	}
 
 	xlsxRowReader := &xlsxRowReader{
-		sh:       sh,
+		rows:     sh.Rows[:min(len(sh.Rows), lastRow+1)],
 		row:      header + 1,
-		cols:     len(names),
+		cols:     cols,
 		date1904: wb.Date1904,
 		kinds:    map[string]numberKind{},
 	}

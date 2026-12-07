@@ -115,25 +115,84 @@ func xlsxFile(t *testing.T, rows ...[]string) string {
 	return path
 }
 
-// A row can be shorter than the header, and cells without text to the right of
-// the table are ignored. Text in such a cell is an error that names the row as
-// the spreadsheet counts it. It used to crash.
-func Test_IoXlsx_ReadRowsOfAnotherLength(t *testing.T) {
-	path := xlsxFile(t, []string{"a", "b"}, []string{"x", "y", "", ""}, []string{"z"})
-	iod := FromXlsx(ctx).SetPath(path).SetSheet("s").Read()
-	if iod.Error != nil {
-		t.Fatal(iod.Error)
-	}
-	if want, got := []string{"y", ""}, iod.ByName("b").Data(); len(iod.Series) != 2 || !reflect.DeepEqual(got, want) {
-		t.Errorf("expected 2 columns and b = %q, got %d and %q", want, len(iod.Series), got)
-	}
+// The table ends at the last column and at the last row that are not empty. A cell that
+// only has a format is empty. The size came from the attribute spans, which a file does not
+// need to have. Cells with a format were columns without a name and rows without values, and
+// a value to the right of the header was an error in some files.
+func Test_IoXlsx_ReadSizeOfTheTable(t *testing.T) {
+	const (
+		header = `<c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="B1" t="inlineStr"><is><t>b</t></is></c>`
+		first  = `<c r="A2"><v>1</v></c><c r="B2"><v>2.5</v></c>`
+		row1   = `<row r="1">` + header + `</row>`
+		row2   = `<row r="2">` + first + `</row>`
+		note   = `<row r="4"><c r="A4"><v>3</v></c><c r="D4" t="inlineStr"><is><t>a note</t></is></c></row>`
+	)
+	a, b, withNote := []any{int64(1)}, []any{2.5}, [][]any{{int64(1), nil, int64(3)}, {2.5, nil, nil}, {"", "", ""}, {"", "", "a note"}}
 
-	path = xlsxFile(t, []string{"a", "b"}, []string{"x", "y"}, []string{"z", "w", "", "a note"})
+	for name, c := range map[string]struct {
+		sheet string
+		rows  int
+		names []string
+		want  [][]any
+	}{
+		"no other cells": {row1 + row2, -1, []string{"a", "b"}, [][]any{a, b}},
+		"wide spans": {
+			`<row r="1" spans="1:9">` + header + `</row><row r="2" spans="1:9">` + first + `</row>`, -1,
+			[]string{"a", "b"}, [][]any{a, b},
+		},
+		"cells with only a format to the right": {
+			`<row r="1">` + header + `<c r="C1" s="0"/></row><row r="2">` + first + `<c r="C2" s="0"/><c r="D2" s="0"/></row>`, -1,
+			[]string{"a", "b"}, [][]any{a, b},
+		},
+		"rows with only a format": {
+			row1 + row2 + `<row r="3"><c r="A3" s="0"/><c r="B3" s="0"/></row><row r="9" spans="1:2" s="0" customFormat="1"/>`, -1,
+			[]string{"a", "b"}, [][]any{a, b},
+		},
+		"formulas without a result": {
+			row1 + row2 + `<row r="3"><c r="A3" t="str"><f>IF(A2=1,"",A2)</f><v></v></c></row>`, -1,
+			[]string{"a", "b"}, [][]any{a, b},
+		},
+		"a note to the right":            {row1 + row2 + note, -1, []string{"a", "b", "", ""}, withNote},
+		"a note to the right with spans": {strings.ReplaceAll(row1+row2+note, `<row `, `<row spans="1:4" `), -1, []string{"a", "b", "", ""}, withNote},
+		"a note in a row that is not read": {
+			strings.ReplaceAll(row1+row2+note, `<row `, `<row spans="1:4" `), 2,
+			[]string{"a", "b"}, [][]any{a, b},
+		},
+		"no rows are read": {row1 + row2 + note, 0, []string{"a", "b"}, [][]any{{}, {}}},
+		"nulls of this library at the ends": {
+			`<row r="1">` + header + `<c r="C1" s="0" t="s"></c></row>` + row2 + `<row r="3"><c r="A3" s="0" t="s"></c></row>`, -1,
+			[]string{"a", "b", ""}, [][]any{{int64(1), nil}, {2.5, nil}, {"", ""}},
+		},
+		"no names": {`<row r="1"><c r="A1" s="0"/></row>`, -1, []string{}, [][]any{}},
+	} {
+		iod := FromXlsx(ctx).SetPath(xlsxSheet(t, c.sheet)).SetSheet("s").SetRows(c.rows).SetNullValues(true).Read()
+		if iod.Error != nil {
+			t.Errorf("%s: %v", name, iod.Error)
+			continue
+		}
+		names, got := []string{}, [][]any{}
+		for j, s := range iod.Series {
+			names, got = append(names, iod.SeriesMeta[j].Name), append(got, elements(s))
+		}
+		if !reflect.DeepEqual(names, c.names) || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: expected %q with %v, got %q with %v", name, c.names, c.want, names, got)
+		}
+	}
+}
+
+// The rows of the library can be shorter or longer than the header. It used to crash.
+func Test_IoXlsx_ReadRowsOfAnotherLength(t *testing.T) {
+	path := xlsxFile(t, []string{"a", "b"}, []string{"x"}, []string{"y", "z", "", "a note"})
 	for _, guessLen := range []int{1, 100} {
 		for _, nullValues := range []bool{false, true} {
 			iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetGuessDataTypeLen(guessLen).SetNullValues(nullValues).Read()
-			if iod.Error == nil || !strings.Contains(iod.Error.Error(), "row 3") {
-				t.Errorf("expected an error for row 3, got %v", iod.Error)
+			if iod.Error != nil {
+				t.Fatal(iod.Error)
+			}
+			for j, want := range [][]any{{"x", "y"}, {"", "z"}, {"", ""}, {"", "a note"}} {
+				if got := elements(iod.Series[j]); len(iod.Series) != 4 || !reflect.DeepEqual(got, want) {
+					t.Errorf("expected 4 columns and %q in column %d, got %d and %q", want, j, len(iod.Series), got)
+				}
 			}
 		}
 	}
@@ -187,6 +246,28 @@ func xlsxNumbers(t *testing.T, date1904 bool, format string, numbers ...string) 
 		}
 		parts["xl/workbook.xml"] = strings.Replace(parts["xl/workbook.xml"], off, on, 1)
 	}
+	return xlsxParts(t, parts)
+}
+
+// xlsxSheet writes a sheet with the XML of its rows and returns the path of the file.
+func xlsxSheet(t *testing.T, rows string) string {
+	t.Helper()
+	file := xlsx.NewFile()
+	if _, err := file.AddSheet("s"); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := file.MarshallParts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts["xl/worksheets/sheet1.xml"] = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` + rows + `</sheetData></worksheet>`
+	return xlsxParts(t, parts)
+}
+
+// xlsxParts writes a file with these parts and returns its path.
+func xlsxParts(t *testing.T, parts map[string]string) string {
+	t.Helper()
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
 	for name, text := range parts {
@@ -356,6 +437,7 @@ func Test_IoXlsx_ReadHeaderRow(t *testing.T) {
 		}
 	}
 
+	path = xlsxFile(t, []string{"a title", "", "", "and a date"}, []string{"a", "b"}, []string{"1", "2"})
 	iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetHeader(1).Read()
 	if iod.Error != nil {
 		t.Fatal(iod.Error)
