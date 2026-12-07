@@ -80,11 +80,11 @@ documentation on [pkg.go.dev](https://pkg.go.dev/github.com/caerbannogwhite/ench
 | CSV                 |  ✅  |  ✅   | delimiter, header, type guessing         |
 | Parquet             |  ✅  |  ✅   | via Apache Arrow; types + nulls preserved |
 | Arrow IPC (Feather) |  ✅  |  ✅   |                                          |
-| XPT (SAS transport) |  ✅  |  ✅   | versions 5–9                             |
+| XPT (SAS transport) |  ✅  |  ✅   | reads versions 5–9, writes 8 and 9       |
 | XLSX                |  ✅  |  ✅   |                                          |
 | JSON                |  ✅  |  ✅   | one object per column: `{"id": {"0": 1}}` |
-| HTML                |  ✅  |  ✅   | tables                                   |
-| Markdown            |  ✅  |  ✅   | tables                                   |
+| HTML                |  —   |  ✅   | tables                                   |
+| Markdown            |  —   |  ✅   | tables                                   |
 | SAS7BDAT            |  ✅  |   —   | read-only, via kshedden/datareader        |
 
 All readers and writers share the same builder style:
@@ -119,7 +119,10 @@ Conversion notes:
 - `series.ArrowArrayToSeries` accepts more Arrow types than Enchanter has
   series types (all integer widths, Float32, Date32/64, every timestamp
   unit, LargeString, ...) and funnels them onto the native types: integers
-  normalize to int64, timestamps to nanoseconds.
+  normalize to int64, timestamps to `time.Time` in UTC.
+- A time column becomes a timestamp in nanoseconds without a time zone. Dates
+  before 1677 and after 2262 do not fit in nanoseconds. A column with such a
+  date becomes a timestamp in microseconds.
 - Conversions are materialized copies — no reference to the source Arrow
   memory is retained, so you may release inputs immediately.
 - Releasing values returned to you is optional under GC-backed allocators
@@ -156,12 +159,20 @@ Operators propagate NA: an operation with an NA operand yields NA, so
 `x + NA` is NA, as in SQL. `Coalesce` is the deliberate exception, since it
 exists to replace nulls.
 
+An operation returns a new series or frame. It does not change its operands,
+and later changes to the result do not show in them. A few methods work in
+place or share storage. The documentation of `series.Series` lists them.
+
+Several goroutines can use the same `Context`, series and frames at the same
+time. Do not change a setting of the `Context`, or a series in place, while
+other goroutines use it.
+
 **DataFrame**
 
 | Operation            | Status | Notes                                    |
 | -------------------- | :----: | ---------------------------------------- |
 | Select               |   ✅   | exact names; `SelectMatching` for regex  |
-| Filter               |   ✅   | by a `Bools` series                      |
+| Filter               |   ✅   | by a `Bools` series or a `[]bool`        |
 | GroupBy + Agg        |   ✅   | null-aware group keys                    |
 | Join                 |   ✅   | inner / left / right / outer, null-aware |
 | OrderBy              |   ✅   | multi-key, ascending / descending        |
@@ -174,6 +185,14 @@ exists to replace nulls.
 does not exist is an error rather than a silently missing column. Pattern
 selection lives in `SelectMatching`, which takes regular expressions matched
 unanchored — so `SelectMatching("Car")` also selects `CarOrigin`.
+
+`Filter` keeps the rows where the mask is true. A null in the mask drops the
+row, as in SQL: `df.Filter(df.Col("age").Lt(18))` leaves out the rows without
+an age.
+
+`OrderBy` keeps the order of rows that are equal in every key. Ascending order
+puts the values first, then NaN, then the nulls. Descending order is the
+reverse.
 
 `Join` output row order is part of the contract: rows follow the left frame's
 row order (a right join follows the right frame), a row with several matches
