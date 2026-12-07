@@ -286,6 +286,14 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 		return series.NewSeriesTime([]time.Time{day, time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC), day}, nil, false, ctx)
 	}
 
+	// The zone decides whether the year of these times has five digits.
+	newYear := time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	before := newYear.Add(-time.Minute).In(time.FixedZone("", 3600)) // 9999 in UTC
+	after := newYear.Add(time.Minute).In(time.FixedZone("", -3600))  // 10000 in UTC
+	one := func(v time.Time) series.Series {
+		return series.NewSeriesTime([]time.Time{newYear, v, newYear}, []bool{true, false, true}, false, ctx)
+	}
+
 	for _, c := range []struct {
 		format string
 		data   string
@@ -298,11 +306,22 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 		{"json", "two columns with one name", "good", good, []string{"'good'"}},
 		{"json", "a year with five digits", "bad", times(10000), []string{"'bad'", "row 1", "10000"}},
 		{"json", "a negative year", "bad", times(-1), []string{"'bad'", "row 1", "-1"}},
+		{"json", "a year with five digits in its zone", "bad", one(before), []string{"'bad'", "row 1", "10000"}},
 		{"json", "infinity", "bad", series.NewSeriesFloat64([]float64{1, 2, math.Inf(-1)}, nil, false, ctx), []string{"'bad'", "row 2"}},
 
 		{"parquet", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
 		{"parquet", "a name that is not UTF-8", latin1, text("a", "b", "c"), []string{`"caf\xe9"`}},
 		{"parquet", "durations", "bad", series.NewSeriesDuration(make([]time.Duration, 3), nil, false, ctx), []string{"'bad'"}},
+
+		{"xlsx", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
+		{"xlsx", "a name that is not UTF-8", latin1, text("a", "b", "c"), []string{`"caf\xe9"`}},
+		{"xlsx", "text with a control character", "bad", text("a", "b\x1f", "c"), []string{"'bad'", "row 1", `"b\x1f"`}},
+		{"xlsx", "text with U+FFFF", "bad", text("a", "b", "\uffff"), []string{"'bad'", "row 2"}},
+		{"xlsx", "a name with a control character", "b\x00d", text("a", "b", "c"), []string{`"b\x00d"`}},
+		{"xlsx", "a year with five digits", "bad", times(10000), []string{"'bad'", "row 1", "10000"}},
+		{"xlsx", "a negative year", "bad", times(-1), []string{"'bad'", "row 1", "-1"}},
+		{"xlsx", "a year with five digits in UTC", "bad", one(after), []string{"'bad'", "row 1", "10000"}},
+		{"xlsx", "infinity", "bad", series.NewSeriesFloat64([]float64{1, 2, math.Inf(1)}, nil, false, ctx), []string{"'bad'", "row 2"}},
 
 		{"arrow", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
 		{"arrow", "a name that is not UTF-8", latin1, text("a", "b", "c"), []string{`"caf\xe9"`}},

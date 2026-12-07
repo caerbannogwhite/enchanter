@@ -1,6 +1,7 @@
 package io
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"math"
@@ -303,6 +304,16 @@ func readXlsx(
 	return names, series, nil
 }
 
+// XlsxWriter writes the data to a new XLSX file with one sheet.
+//
+// A time is written as a date of a spreadsheet, in UTC and with milliseconds. Excel has
+// no dates before 1900, so an earlier time is written as text: 1850-06-15 10:20:30. A
+// duration is written as its number of nanoseconds. A NaN is written like a null, as
+// the text of SetNaText. Without that text the cell is empty.
+//
+// Write returns an error for data that the file cannot hold: infinity, years after
+// 9999, text that is not valid UTF-8, and text with a control character other than a
+// tab or a line break.
 type XlsxWriter struct {
 	path   string
 	sheet  string
@@ -354,12 +365,32 @@ func (w *XlsxWriter) Write() error {
 		return w.ioData.Error
 	}
 
+	var content bytes.Buffer
+	if err := writeXlsx(w.ioData, &content, w.sheet, w.naText); err != nil {
+		return fmt.Errorf("XlsxWriter: %w", err)
+	}
+
 	return writeOutput("XlsxWriter", w.path, w.writer, func(out io.Writer) error {
-		return writeXlsx(w.ioData, out, w.sheet, w.naText)
+		_, err := content.WriteTo(out)
+		return err
 	})
 }
 
 func writeXlsx(ioData *IoData, writer io.Writer, sheetName string, naText string) error {
+	if err := ioData.checkUtf8(); err != nil {
+		return err
+	}
+	if err := ioData.checkTexts(isXmlText, "has a character that an XLSX file cannot hold"); err != nil {
+		return err
+	}
+
+	columns := make([]func(cell *xlsx.Cell, i int), len(ioData.Series))
+	for j, s := range ioData.Series {
+		var err error
+		if columns[j], err = xlsxCells(s, naText); err != nil {
+			return fmt.Errorf("column '%s': %w", ioData.nameAt(j), err)
+		}
+	}
 
 	file := xlsx.NewFile()
 
@@ -370,77 +401,100 @@ func writeXlsx(ioData *IoData, writer io.Writer, sheetName string, naText string
 
 	// write header
 	row := sheet.AddRow()
-	for _, meta := range ioData.SeriesMeta {
-		cell := row.AddCell()
-		cell.Value = meta.Name
+	for j := range columns {
+		row.AddCell().Value = ioData.nameAt(j)
 	}
 
 	// write data
 	for i := 0; i < ioData.NRows(); i++ {
 		row := sheet.AddRow()
-		for j := range ioData.SeriesMeta {
+		for j, setCell := range columns {
 			cell := row.AddCell()
-
-			switch s := ioData.At(j).(type) {
-			case series.Bools:
-				if s.IsNull(i) {
-					cell.Value = naText
-					continue
-				}
-				cell.SetBool(s.Get(i).(bool))
-
-			case series.Ints:
-				if s.IsNull(i) {
-					cell.Value = naText
-					continue
-				}
-				cell.SetInt(s.Get(i).(int))
-
-			case series.Int64s:
-				if s.IsNull(i) {
-					cell.Value = naText
-					continue
-				}
-				cell.SetInt64(s.Get(i).(int64))
-
-			case series.Float64s:
-				if s.IsNull(i) {
-					cell.Value = naText
-					continue
-				}
-				cell.SetFloat(s.Get(i).(float64))
-
-			case series.Strings:
-				if s.IsNull(i) {
-					cell.Value = naText
-					continue
-				}
-				cell.Value = s.Get(i).(string)
-
-			case series.Times:
-				if s.IsNull(i) {
-					cell.Value = naText
-					continue
-				}
-				cell.SetDateTime(s.Get(i).(time.Time))
-
-			case series.Durations:
-				if s.IsNull(i) {
-					cell.Value = naText
-					continue
-				}
-				cell.SetInt(int(s.Get(i).(time.Duration).Nanoseconds()))
-
-			default:
+			if ioData.Series[j].IsNull(i) {
 				cell.Value = naText
+			} else {
+				setCell(cell, i)
 			}
 		}
 	}
 
-	err = file.Write(writer)
-	if err != nil {
-		return err
+	return file.Write(writer)
+}
+
+// isXmlText reports whether XML has all characters of the text. Most control
+// characters are not a part of XML.
+func isXmlText(text string) bool {
+	return strings.IndexFunc(text, func(r rune) bool {
+		return r < ' ' && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF
+	}) < 0
+}
+
+// xlsxCells returns a function that writes an element of the series to a cell. The
+// element must not be null. The error is for an element that the file cannot hold.
+func xlsxCells(s series.Series, naText string) (func(cell *xlsx.Cell, i int), error) {
+	switch s := s.(type) {
+	case series.Bools:
+		return func(cell *xlsx.Cell, i int) { cell.SetBool(s.Get(i).(bool)) }, nil
+
+	case series.Ints:
+		data := s.Ints()
+		return func(cell *xlsx.Cell, i int) { cell.SetInt(data[i]) }, nil
+
+	case series.Int64s:
+		data := s.Int64s()
+		return func(cell *xlsx.Cell, i int) { cell.SetInt64(data[i]) }, nil
+
+	case series.Float64s:
+		if err := checkFinite(s); err != nil {
+			return nil, err
+		}
+		data := s.Float64s()
+		return func(cell *xlsx.Cell, i int) {
+			if math.IsNaN(data[i]) {
+				cell.Value = naText
+			} else {
+				cell.SetFloat(data[i])
+			}
+		}, nil
+
+	case series.Strings:
+		data := s.Interned()
+		return func(cell *xlsx.Cell, i int) { cell.Value = *data[i] }, nil
+
+	case series.Times:
+		if err := checkYears(s, time.Time.UTC); err != nil {
+			return nil, err
+		}
+		data := s.Times()
+		return func(cell *xlsx.Cell, i int) { setXlsxTime(cell, data[i]) }, nil
+
+	case series.Durations:
+		data := s.Durations()
+		return func(cell *xlsx.Cell, i int) { cell.SetInt64(int64(data[i])) }, nil
+
+	case series.NAs:
+		return func(*xlsx.Cell, int) {}, nil // every element is null
+
+	default:
+		return nil, fmt.Errorf("the type %s is not supported", s.Type())
+	}
+}
+
+// setXlsxTime writes the time as a date, or as text when it is before 1900.
+func setXlsxTime(cell *xlsx.Cell, t time.Time) {
+	t = t.UTC()
+	if t.Year() < 1900 {
+		if t.Equal(t.Truncate(24 * time.Hour)) {
+			cell.Value = t.Format("2006-01-02")
+		} else {
+			cell.Value = t.Format("2006-01-02 15:04:05.999999999")
+		}
+		return
 	}
 
-	return nil
+	days := xlsx.TimeToExcelTime(t.Truncate(time.Millisecond), false)
+	if days < 61 {
+		days-- // a spreadsheet counts a February 29 in 1900, which did not exist
+	}
+	cell.SetDateTimeWithFormat(days, xlsx.DefaultDateTimeFormat)
 }

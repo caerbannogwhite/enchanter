@@ -2,6 +2,7 @@ package io
 
 import (
 	"fmt"
+	"math"
 	"time"
 	"unicode/utf8"
 
@@ -181,6 +182,27 @@ func (iod *IoData) checkTexts(valid func(text string) bool, problem string) erro
 			if !valid(*text) && !texts.IsNull(i) {
 				return fmt.Errorf("column '%s', row %d: the text %q %s", name, i, *text, problem)
 			}
+		}
+	}
+	return nil
+}
+
+// checkFinite returns an error for the first infinite number.
+func checkFinite(s series.Float64s) error {
+	for i, v := range s.Float64s() {
+		if math.IsInf(v, 0) && !s.IsNull(i) {
+			return fmt.Errorf("row %d: the format has no value for %v", i, v)
+		}
+	}
+	return nil
+}
+
+// checkYears returns an error for the first time with a year that does not have four
+// digits. zone returns a time in the zone in which it is written.
+func checkYears(s series.Times, zone func(t time.Time) time.Time) error {
+	for i, v := range s.Times() {
+		if year := zone(v).Year(); (year < 0 || year > 9999) && !s.IsNull(i) {
+			return fmt.Errorf("row %d: the format has no year %d", i, year)
 		}
 	}
 	return nil

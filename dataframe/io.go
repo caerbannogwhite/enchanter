@@ -450,6 +450,10 @@ func (r *XlsxReader) Read() DataFrame {
 
 // XlsxWriter writes XLSX data from a DataFrame. Create one with WriteXlsx,
 // configure it with the Set methods, then call Write.
+//
+// A time is written as a date of a spreadsheet, in UTC and with milliseconds. A time
+// before 1900 is written as text, because Excel has no such dates. A duration is
+// written as its number of nanoseconds. A NaN is written like a null.
 type XlsxWriter struct {
 	writer *encio.XlsxWriter
 }

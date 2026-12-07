@@ -367,3 +367,127 @@ func Test_IoXlsx_ReadHeaderRow(t *testing.T) {
 		t.Errorf("empty sheet: expected no columns, got %d, error %v", len(iod.Series), iod.Error)
 	}
 }
+
+// The name of the sheet is checked before the file is replaced.
+func Test_IoXlsx_InvalidSheetLeavesFileUntouched(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keep.xlsx")
+	for _, sheet := range []string{"a/b", "", strings.Repeat("a", 32)} {
+		if err := os.WriteFile(path, []byte("previous contents"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := oneCellIoData().ToXlsx().SetPath(path).SetSheet(sheet).Write(); err == nil {
+			t.Errorf("sheet %q: expected an error", sheet)
+		}
+		if got, _ := os.ReadFile(path); string(got) != "previous contents" {
+			t.Errorf("sheet %q: the file was replaced", sheet)
+		}
+	}
+}
+
+// writtenXlsx writes one column to the sheet s and returns the path of the file.
+func writtenXlsx(t *testing.T, column series.Series) string {
+	t.Helper()
+	iod := NewIoData(ctx)
+	iod.AddSeries(column, SeriesMeta{Name: "a"})
+	path := filepath.Join(t.TempDir(), "out.xlsx")
+	if err := iod.ToXlsx().SetPath(path).SetSheet("s").Write(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A date is the number of days since 1900, which every spreadsheet can show. Excel has
+// no dates before 1900, so they are text. The writer dropped the fraction of a second,
+// and January 1, 1900 was January 2 in Excel.
+func Test_IoXlsx_WriteTimes(t *testing.T) {
+	at := func(y, m, d, h, min, s, ns int) time.Time {
+		return time.Date(y, time.Month(m), d, h, min, s, ns, time.UTC)
+	}
+	rome := time.FixedZone("", 3600)
+
+	var times []time.Time
+	var want []any
+	tests := []struct {
+		time   time.Time
+		number bool
+		value  string
+	}{
+		{at(2020, 2, 1, 0, 0, 0, 0), true, "43862"},
+		{at(2020, 2, 1, 12, 0, 0, 0), true, "43862.5"},
+		{time.Date(2020, 2, 1, 1, 0, 0, 0, rome), true, "43862"},
+		{at(1900, 3, 1, 0, 0, 0, 0), true, "61"},
+		{at(1900, 2, 28, 12, 0, 0, 0), true, "59.5"},
+		{at(1900, 1, 1, 0, 0, 0, 0), true, "1"},
+		{at(9999, 12, 31, 0, 0, 0, 0), true, "2958465"},
+		{at(1899, 12, 31, 23, 59, 59, 999999999), false, "1899-12-31 23:59:59.999999999"},
+		{at(1899, 12, 31, 0, 0, 0, 0), false, "1899-12-31"},
+		{time.Date(1900, 1, 1, 0, 0, 0, 0, rome), false, "1899-12-31 23:00:00"},
+		{at(1850, 6, 15, 10, 20, 30, 0), false, "1850-06-15 10:20:30"},
+		{at(1, 1, 1, 0, 0, 0, 0), false, "0001-01-01"},
+	}
+	for _, c := range tests {
+		times, want = append(times, c.time), append(want, c.time.UTC())
+	}
+	// These numbers have no exact value in the file. The last time must not become the
+	// first one of the year 10000.
+	for _, v := range []time.Time{
+		at(2020, 2, 1, 10, 20, 30, 123e6), at(2020, 2, 1, 23, 59, 59, 999e6), at(1900, 1, 1, 0, 0, 0, 1e6),
+		at(2020, 2, 1, 10, 20, 30, 123456789), at(9999, 12, 31, 23, 59, 59, 999999999),
+	} {
+		times, want = append(times, v), append(want, v.Truncate(time.Millisecond))
+	}
+
+	path := writtenXlsx(t, series.NewSeriesTime(times, nil, false, ctx))
+	file, err := xlsx.OpenFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range tests {
+		cell := file.Sheet["s"].Cell(i+1, 0)
+		if cell.Value != c.value || (cell.Type() == xlsx.CellTypeNumeric) != c.number || cell.IsTime() != c.number {
+			t.Errorf("%v: expected %q, a number %v, got %q of type %v", c.time, c.value, c.number, cell.Value, cell.Type())
+		}
+	}
+
+	iod := FromXlsx(ctx).SetPath(path).SetSheet("s").Read()
+	if iod.Error != nil {
+		t.Fatal(iod.Error)
+	}
+	if got := elements(iod.Series[0]); !reflect.DeepEqual(got, want) {
+		t.Errorf("expected %v, got %v", want, got)
+	}
+}
+
+// What is written can be read again. The file has no NaN, so it is written as a null,
+// and a duration is a number of nanoseconds.
+func Test_IoXlsx_WriteAndRead(t *testing.T) {
+	nulls := []bool{false, true, false}
+	texts := []string{"", "  spaces  ", "tab\tand\r\nlines\rand\n", `<a href="x">&amp;</a>`, "=1+1", "caff\u00e8 \u65e5\u672c \U0001f600", "\ufffd"}
+	var wantTexts []any
+	for _, text := range texts {
+		wantTexts = append(wantTexts, text)
+	}
+
+	for _, c := range []struct {
+		column series.Series
+		want   []any
+	}{
+		{series.NewSeriesBool([]bool{true, true, false}, nulls, false, ctx), []any{true, nil, false}},
+		{series.NewSeriesInt([]int{-5, 1, 7}, nulls, false, ctx), []any{int64(-5), nil, int64(7)}},
+		{series.NewSeriesInt64([]int64{math.MinInt64, 1, math.MaxInt64}, nulls, false, ctx), []any{int64(math.MinInt64), nil, int64(math.MaxInt64)}},
+		{series.NewSeriesFloat64([]float64{0.1, math.NaN(), 1e300}, nil, false, ctx), []any{0.1, nil, 1e300}},
+		{series.NewSeriesFloat64([]float64{0.1, math.Inf(1), -1e-300}, nulls, false, ctx), []any{0.1, nil, -1e-300}},
+		{series.NewSeriesTime([]time.Time{time.Unix(0, 0).UTC(), {}, time.Unix(86400, 0).UTC()}, nulls, false, ctx),
+			[]any{time.Unix(0, 0).UTC(), nil, time.Unix(86400, 0).UTC()}},
+		{series.NewSeriesDuration([]time.Duration{90 * time.Minute, 1, math.MinInt64}, nulls, false, ctx), []any{int64(5400e9), nil, int64(math.MinInt64)}},
+		{series.NewSeriesNA(2, ctx), []any{"", ""}},
+		{series.NewSeriesString(texts, nil, false, ctx), wantTexts},
+	} {
+		iod := FromXlsx(ctx).SetPath(writtenXlsx(t, c.column)).SetSheet("s").SetNullValues(true).Read()
+		if iod.Error != nil {
+			t.Errorf("%v: %v", c.column.Type(), iod.Error)
+		} else if got := elements(iod.Series[0]); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%v: expected %q, got %q", c.column.Type(), c.want, got)
+		}
+	}
+}

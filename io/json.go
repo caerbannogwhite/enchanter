@@ -328,12 +328,10 @@ func jsonValues(s series.Series) (func(i int) any, error) {
 		return s.Get, nil
 
 	case series.Float64s:
-		data := s.Float64s()
-		for i, v := range data {
-			if math.IsInf(v, 0) && !s.IsNull(i) {
-				return nil, fmt.Errorf("row %d: JSON has no value for %v", i, v)
-			}
+		if err := checkFinite(s); err != nil {
+			return nil, err
 		}
+		data := s.Float64s()
 		return func(i int) any {
 			if math.IsNaN(data[i]) {
 				return nil
@@ -342,12 +340,10 @@ func jsonValues(s series.Series) (func(i int) any, error) {
 		}, nil
 
 	case series.Times:
-		data := s.Times()
-		for i, v := range data {
-			if year := rfc3339Zone(v).Year(); (year < 0 || year > 9999) && !s.IsNull(i) {
-				return nil, fmt.Errorf("row %d: the format of the times has no year %d", i, year)
-			}
+		if err := checkYears(s, rfc3339Zone); err != nil {
+			return nil, err
 		}
+		data := s.Times()
 		return func(i int) any { return rfc3339Zone(data[i]).Format(time.RFC3339Nano) }, nil
 
 	case series.Durations:
