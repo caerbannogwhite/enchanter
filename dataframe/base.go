@@ -13,18 +13,11 @@ import (
 	"github.com/caerbannogwhite/enchanter/utils"
 )
 
-type DataFramePartitionEntry struct {
-	index     int
-	name      string
-	partition series.SeriesPartition
-}
-
 type DataFrame struct {
 	isGrouped    bool
 	err          error
 	names        []string
 	series       []series.Series
-	partitions   []DataFramePartitionEntry
 	groupByNames []string
 	sortParams   []SortParam
 	ctx          *enchanter.Context
@@ -484,48 +477,11 @@ func (df DataFrame) GroupBy(by ...string) DataFrame {
 		}
 	}
 
-	// Lazy: just record the grouping. No partitions are built here; they are
-	// materialized on demand (see buildPartitions) by the few callers that
-	// still need them (Join).
+	// Lazy: just record the grouping. Agg reads the columns when it runs.
 	df.isGrouped = true
 	df.groupByNames = by
-	df.partitions = nil
 
 	return df
-}
-
-// buildPartitions materializes the partition chain for the recorded
-// group-by columns (df.groupByNames). DataFrame is passed by value, so
-// there is nowhere durable to cache the result across calls; it is rebuilt
-// fresh every time. Only the legacy Join path calls this — the new Agg
-// engine (Task 8) reads the raw series directly and never needs it.
-func (df DataFrame) buildPartitions() []DataFramePartitionEntry {
-	partitions := make([]DataFramePartitionEntry, len(df.groupByNames))
-
-	for partitionsIndex, name := range df.groupByNames {
-		i := df.ColIndex(name)
-		s := df.series[i]
-
-		// First partition: group the series
-		if partitionsIndex == 0 {
-			partitions[partitionsIndex] = DataFramePartitionEntry{
-				index:     i,
-				name:      name,
-				partition: s.Group().Partition(),
-			}
-		} else
-
-		// Subsequent partitions: sub-group the series
-		{
-			partitions[partitionsIndex] = DataFramePartitionEntry{
-				index:     i,
-				name:      name,
-				partition: s.GroupBy(partitions[partitionsIndex-1].partition).Partition(),
-			}
-		}
-	}
-
-	return partitions
 }
 
 func (df DataFrame) Ungroup() DataFrame {
@@ -535,29 +491,12 @@ func (df DataFrame) Ungroup() DataFrame {
 
 	df.isGrouped = false
 	df.groupByNames = nil
-	df.partitions = nil
 	return df
 }
 
-func (df DataFrame) getPartitions() []series.SeriesPartition {
-	if df.err != nil {
-		return nil
-	}
-
-	if df.isGrouped {
-		built := df.buildPartitions()
-		partitions := make([]series.SeriesPartition, len(built))
-		for i, partition := range built {
-			partitions[i] = partition.partition
-		}
-		return partitions
-	} else {
-		return nil
-	}
-}
-
 // Join joins the two frames on the given columns, or on every same-named
-// column when none are given. Null keys match null keys.
+// column when none are given. Two rows match when every key is equal. Null
+// keys match null keys, and NaN keys match NaN keys.
 //
 // The output row order is part of the contract. Rows follow the left
 // frame's row order, and a row with several matches produces consecutive
@@ -650,10 +589,6 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 		}
 	}
 
-	// Group the dataframes by the join columns
-	dfGrouped := df.GroupBy(on...)
-	otherGrouped := other.GroupBy(on...)
-
 	colsDiffA := make([]string, 0)
 	colsDiffB := make([]string, 0)
 
@@ -697,136 +632,12 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 
 	joined := NewDataFrame(df.ctx)
 
-	pA := dfGrouped.getPartitions()
-	pB := otherGrouped.getPartitions()
-
-	// Get the maps, keys and sort them
-	mapA := pA[len(pA)-1].GetMap()
-	mapB := pB[len(pB)-1].GetMap()
-
-	keysA := make([]int64, 0, len(mapA))
-	keysB := make([]int64, 0, len(mapB))
-
-	for key := range mapA {
-		keysA = append(keysA, key)
+	leftIDs, rightIDs, count, err := numberJoinRows(df, other, on)
+	if err != nil {
+		df.err = fmt.Errorf("DataFrame.Join: %w", err)
+		return df
 	}
-
-	for key := range mapB {
-		keysB = append(keysB, key)
-	}
-
-	sort.Slice(keysA, func(i, j int) bool { return keysA[i] < keysA[j] })
-	sort.Slice(keysB, func(i, j int) bool { return keysB[i] < keysB[j] })
-
-	// Find the intersection
-	keysAOnly := make([]int64, 0, len(keysA))
-	keysBOnly := make([]int64, 0, len(keysB))
-	keysIntersection := make([]int64, 0, len(keysA))
-
-	var i, j int = 0, 0
-	for i < len(keysA) && j < len(keysB) {
-		if keysA[i] < keysB[j] {
-			keysAOnly = append(keysAOnly, keysA[i])
-			i++
-		} else if keysA[i] > keysB[j] {
-			keysBOnly = append(keysBOnly, keysB[j])
-			j++
-		} else {
-			keysIntersection = append(keysIntersection, keysA[i])
-			i++
-			j++
-		}
-	}
-
-	for i < len(keysA) {
-		keysAOnly = append(keysAOnly, keysA[i])
-		i++
-	}
-
-	for j < len(keysB) {
-		keysBOnly = append(keysBOnly, keysB[j])
-		j++
-	}
-
-	// Materialize the matching row pairs. The grouping code assigns group
-	// ids in no useful order, so every output segment is sorted by row
-	// index: the promised row order does not depend on grouping internals.
-	type pair struct{ a, b int }
-
-	matched := make([]pair, 0)
-	for _, key := range keysIntersection {
-		for _, indexA := range mapA[key] {
-			for _, indexB := range mapB[key] {
-				matched = append(matched, pair{indexA, indexB})
-			}
-		}
-	}
-
-	aOnly := make([]int, 0)
-	for _, key := range keysAOnly {
-		aOnly = append(aOnly, mapA[key]...)
-	}
-	sort.Ints(aOnly)
-
-	bOnly := make([]int, 0)
-	for _, key := range keysBOnly {
-		bOnly = append(bOnly, mapB[key]...)
-	}
-	sort.Ints(bOnly)
-
-	byLeftRow := func(p []pair) {
-		sort.Slice(p, func(i, j int) bool {
-			if p[i].a != p[j].a {
-				return p[i].a < p[j].a
-			}
-			return p[i].b < p[j].b
-		})
-	}
-
-	// indexB is -1 where a left row has no match; indexA is -1 where a
-	// right row has none.
-	var pairs []pair
-	switch how {
-	case JoinInner:
-		pairs = matched
-		byLeftRow(pairs)
-
-	case JoinLeft:
-		pairs = matched
-		for _, a := range aOnly {
-			pairs = append(pairs, pair{a, -1})
-		}
-		byLeftRow(pairs)
-
-	case JoinRight:
-		pairs = matched
-		for _, b := range bOnly {
-			pairs = append(pairs, pair{-1, b})
-		}
-		sort.Slice(pairs, func(i, j int) bool {
-			if pairs[i].b != pairs[j].b {
-				return pairs[i].b < pairs[j].b
-			}
-			return pairs[i].a < pairs[j].a
-		})
-
-	case JoinOuter:
-		pairs = matched
-		for _, a := range aOnly {
-			pairs = append(pairs, pair{a, -1})
-		}
-		byLeftRow(pairs)
-		for _, b := range bOnly {
-			pairs = append(pairs, pair{-1, b})
-		}
-	}
-
-	indicesA := make([]int, len(pairs))
-	indicesB := make([]int, len(pairs))
-	for i, p := range pairs {
-		indicesA[i] = p.a
-		indicesB[i] = p.b
-	}
+	indicesA, indicesB, rightOnly := matchJoinRows(how, leftIDs, rightIDs, count)
 
 	// Join columns: the key values come from the side that has every row.
 	// An outer join has no such side, so the left-ordered part comes from
@@ -838,7 +649,7 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 		case JoinRight:
 			keyCol = other.Col(name).TakeIndices(indicesB)
 		case JoinOuter:
-			cut := len(pairs) - len(bOnly)
+			cut := len(indicesA) - rightOnly
 			keyCol = df.Col(name).TakeIndices(indicesA[:cut]).
 				Append(other.Col(name).TakeIndices(indicesB[cut:]))
 		default:

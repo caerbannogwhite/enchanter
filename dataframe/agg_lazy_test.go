@@ -16,13 +16,10 @@ func TestGroupByIsLazyButJoinStillWorks(t *testing.T) {
 		AddSeries("k", series.NewSeriesString([]string{"y", "z"}, nil, false, ctx)).
 		AddSeries("vb", series.NewSeriesInt64([]int64{3, 4}, nil, false, ctx))
 
-	// GroupBy no longer eagerly builds partitions
+	// GroupBy only records the grouping
 	g := a.GroupBy("k")
 	if !g.isGrouped {
 		t.Fatalf("expected isGrouped")
-	}
-	if g.partitions != nil {
-		t.Fatalf("GroupBy should be lazy: partitions must be nil until materialized")
 	}
 
 	// Join still produces the inner match on k=y
