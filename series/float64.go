@@ -346,7 +346,9 @@ func (s Float64s) Less(i, j int) bool {
 		}
 	}
 
-	return s.data[i] < s.data[j]
+	// NaN comes after every number.
+	a, b := s.data[i], s.data[j]
+	return a < b || (math.IsNaN(b) && !math.IsNaN(a))
 }
 
 func (s Float64s) Equal(i, j int) bool {
@@ -359,7 +361,9 @@ func (s Float64s) Equal(i, j int) bool {
 		}
 	}
 
-	return s.data[i] == s.data[j]
+	// In the sort order a NaN equals a NaN, like a null equals a null.
+	a, b := s.data[i], s.data[j]
+	return a == b || (math.IsNaN(a) && math.IsNaN(b))
 }
 
 func (s Float64s) Swap(i, j int) {
@@ -380,18 +384,21 @@ func (s Float64s) Swap(i, j int) {
 	s.data[i], s.data[j] = s.data[j], s.data[i]
 }
 
+// Sort returns a new series with the elements in ascending order, nulls last.
 func (s Float64s) Sort() Series {
-	if s.sorted != enchanter.SORTED_ASC {
-		sort.Sort(s)
-		s.sorted = enchanter.SORTED_ASC
-	}
+	s = s.Copy().(Float64s)
+	s.partition = nil
+	sort.Sort(s)
+	s.sorted = enchanter.SORTED_ASC
 	return s
 }
 
+// SortRev returns a new series with the elements in descending order, nulls
+// first.
 func (s Float64s) SortRev() Series {
-	if s.sorted != enchanter.SORTED_DESC {
-		sort.Sort(sort.Reverse(s))
-		s.sorted = enchanter.SORTED_DESC
-	}
+	s = s.Copy().(Float64s)
+	s.partition = nil
+	sort.Sort(sort.Reverse(s))
+	s.sorted = enchanter.SORTED_DESC
 	return s
 }

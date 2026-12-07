@@ -4,6 +4,7 @@ package series
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/caerbannogwhite/enchanter"
@@ -114,6 +115,9 @@ func (s Times) SetNullMask(mask []bool) Series {
 		return Errors{"Times.SetNullMask: cannot set values on a grouped series"}
 	}
 
+	// Nulls have a place in the sort order, and they may have moved.
+	s.sorted = enchanter.SORTED_NONE
+
 	if s.isNullable {
 		for k, v := range mask {
 			if v {
@@ -154,6 +158,8 @@ func (s Times) MakeNonNullable() Series {
 	if s.isNullable {
 		s.isNullable = false
 		s.nullMask = make([]uint8, 0)
+		// The values that were under the nulls are in no order.
+		s.sorted = enchanter.SORTED_NONE
 	}
 	return s
 }
@@ -271,14 +277,9 @@ func (s Times) Copy() Series {
 	nullMask := make([]uint8, len(s.nullMask))
 	copy(nullMask, s.nullMask)
 
-	return Times{
-		isNullable: s.isNullable,
-		sorted:     s.sorted,
-		data:       data,
-		nullMask:   nullMask,
-		partition:  s.partition,
-		ctx:        s.ctx,
-	}
+	s.data = data
+	s.nullMask = nullMask
+	return s
 }
 
 func (s Times) GetData() []time.Time {
@@ -314,6 +315,9 @@ func (s Times) filterBoolSlice(mask []bool) Series {
 	if len(mask) != len(s.data) {
 		return Errors{fmt.Sprintf("Times.Filter: mask length (%d) does not match series length (%d)", len(mask), len(s.data))}
 	}
+
+	// The groups are lists of rows of the source.
+	s.partition = nil
 
 	elementCount := 0
 	for _, v := range mask {
@@ -359,6 +363,13 @@ func (s Times) filterBoolSlice(mask []bool) Series {
 }
 
 func (s Times) filterIntSlice(indexes []int, check bool) Series {
+	// The groups are lists of rows of the source, and the result is sorted
+	// only when the rows are taken in order.
+	s.partition = nil
+	if s.sorted != enchanter.SORTED_NONE && !slices.IsSorted(indexes) {
+		s.sorted = enchanter.SORTED_NONE
+	}
+
 	if len(indexes) == 0 {
 		s.data = make([]time.Time, 0)
 		s.nullMask = make([]uint8, 0)

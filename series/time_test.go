@@ -489,3 +489,12 @@ func Test_SeriesTime_Gt(t *testing.T) {
 func Test_SeriesTime_Ge(t *testing.T) {
 	// TODO: implement
 }
+
+// A copy prints like its source.
+func Test_SeriesTime_CopyKeepsTheFormat(t *testing.T) {
+	s := NewSeriesTime([]time.Time{time.Date(2020, 3, 1, 0, 0, 0, 0, time.UTC)}, nil, true, ctx).
+		SetTimeFormat("02/01/2006")
+	if want, got := "01/03/2020", s.Copy().GetAsString(0); got != want {
+		t.Errorf("expected %q, got %q", want, got)
+	}
+}

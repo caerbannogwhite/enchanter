@@ -25,7 +25,10 @@ type Series interface {
 	IsGrouped() bool
 	// Return if the series admits null values.
 	IsNullable() bool
-	// SortOrder reports whether and how the series is sorted.
+	// SortOrder reports whether and how the series is sorted. It does not
+	// look at the elements: it knows about Sort and SortRev and about the
+	// methods that keep the order. It cannot know about a change made in
+	// place through another copy of the series.
 	SortOrder() enchanter.SeriesSortOrder
 	// Err returns the error carried by the series; nil when the series is
 	// healthy. Only the Errors type carries one.
@@ -104,8 +107,11 @@ type Series interface {
 	// Get the partition of the series.
 	Partition() SeriesPartition
 
-	// Sort the elements of the series.
+	// Sort returns a new series with the elements in ascending order: the
+	// values, then NaN, then the nulls.
 	Sort() Series
+	// SortRev returns a new series with the elements in descending order:
+	// the nulls, then NaN, then the values.
 	SortRev() Series
 
 	// Boolean operations.

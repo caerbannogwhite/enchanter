@@ -180,9 +180,10 @@ func (s Times) Cast(t meta.BaseType) Series {
 			}
 		}
 
+		// The text is not in the order of the values.
 		return Strings{
 			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			sorted:     enchanter.SORTED_NONE,
 			data:       data,
 			nullMask:   s.nullMask,
 			partition:  nil,
@@ -291,7 +292,8 @@ func (s Times) Equal(i, j int) bool {
 		}
 	}
 
-	return s.data[i] == s.data[j]
+	// Not ==, which also compares the locations.
+	return s.data[i].Equal(s.data[j])
 }
 
 func (s Times) Swap(i, j int) {
@@ -312,18 +314,21 @@ func (s Times) Swap(i, j int) {
 	s.data[i], s.data[j] = s.data[j], s.data[i]
 }
 
+// Sort returns a new series with the elements in ascending order, nulls last.
 func (s Times) Sort() Series {
-	if s.sorted != enchanter.SORTED_ASC {
-		sort.Sort(s)
-		s.sorted = enchanter.SORTED_ASC
-	}
+	s = s.Copy().(Times)
+	s.partition = nil
+	sort.Sort(s)
+	s.sorted = enchanter.SORTED_ASC
 	return s
 }
 
+// SortRev returns a new series with the elements in descending order, nulls
+// first.
 func (s Times) SortRev() Series {
-	if s.sorted != enchanter.SORTED_DESC {
-		sort.Sort(sort.Reverse(s))
-		s.sorted = enchanter.SORTED_DESC
-	}
+	s = s.Copy().(Times)
+	s.partition = nil
+	sort.Sort(sort.Reverse(s))
+	s.sorted = enchanter.SORTED_DESC
 	return s
 }
