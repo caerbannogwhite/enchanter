@@ -45,10 +45,12 @@ func (s Bools) Set(i int, v any) Series {
 		return Errors{"Bools.Set: cannot set values in a grouped series"}
 	}
 
+	null := false
 	switch v := v.(type) {
 	case nil:
 		s = s.MakeNullable().(Bools)
-		s.nullMask[i>>3] |= 1 << uint(i%8)
+		_ = s.data[i] // a wrong index panics, as it does for a value
+		null = true
 
 	case bool:
 		s.data[i] = v
@@ -58,7 +60,7 @@ func (s Bools) Set(i int, v any) Series {
 		if v.Valid {
 			s.data[i] = v.Value
 		} else {
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 			s.data[i] = false
 		}
 
@@ -66,6 +68,7 @@ func (s Bools) Set(i int, v any) Series {
 		return Errors{fmt.Sprintf("Bools.Set: invalid type %T", v)}
 	}
 
+	markNull(s.nullMask, i, null)
 	s.sorted = enchanter.SORTED_NONE
 	return s
 }

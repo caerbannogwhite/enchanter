@@ -78,7 +78,8 @@ type Series interface {
 	Get(i int) any
 	// Get the element at index i as a string.
 	GetAsString(i int) string
-	// Set sets the element at index i, in place.
+	// Set sets the element at index i, in place. nil makes it null, and so does
+	// a nullable value that is not valid.
 	Set(i int, v any) Series
 	// Slice returns the elements in the half-open interval [start, end).
 	Slice(start, end int) Series

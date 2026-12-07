@@ -43,10 +43,12 @@ func (s Durations) Set(i int, v any) Series {
 		return Errors{"Durations.Set: cannot set values on a grouped Series"}
 	}
 
+	null := false
 	switch v := v.(type) {
 	case nil:
 		s = s.MakeNullable().(Durations)
-		s.nullMask[i>>3] |= 1 << uint(i%8)
+		_ = s.data[i] // a wrong index panics, as it does for a value
+		null = true
 
 	case time.Duration:
 		s.data[i] = v
@@ -57,13 +59,14 @@ func (s Durations) Set(i int, v any) Series {
 			s.data[i] = v.Value
 		} else {
 			s.data[i] = time.Duration(0)
-			s.nullMask[i/8] |= 1 << uint(i%8)
+			null = true
 		}
 
 	default:
 		return Errors{fmt.Sprintf("Durations.Set: invalid type %T", v)}
 	}
 
+	markNull(s.nullMask, i, null)
 	s.sorted = enchanter.SORTED_NONE
 	return s
 }

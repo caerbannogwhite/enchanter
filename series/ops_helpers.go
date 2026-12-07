@@ -59,6 +59,16 @@ func copyMask(mask []uint8) []uint8 {
 	return append(make([]uint8, 0, len(mask)), mask...)
 }
 
+// markNull marks element i as null or as not null, in place. The mask is empty
+// when the series is not nullable.
+func markNull(mask []uint8, i int, null bool) {
+	if null {
+		mask[i>>3] |= 1 << uint(i%8)
+	} else if len(mask) > 0 {
+		mask[i>>3] &^= 1 << uint(i%8)
+	}
+}
+
 // naOperandNullMask builds the null mask of a Coalesce whose other operand
 // is NAs. Coalesce is the one operation whose result stays typed with an NA
 // operand, since it exists to replace nulls: the result carries a copy of

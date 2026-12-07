@@ -44,10 +44,12 @@ func (s Int64s) Set(i int, v any) Series {
 		return Errors{"Int64s.Set: cannot set values on a grouped Series"}
 	}
 
+	null := false
 	switch val := v.(type) {
 	case nil:
 		s = s.MakeNullable().(Int64s)
-		s.nullMask[i>>3] |= 1 << uint(i%8)
+		_ = s.data[i] // a wrong index panics, as it does for a value
+		null = true
 
 	case int8:
 		s.data[i] = int64(val)
@@ -70,7 +72,7 @@ func (s Int64s) Set(i int, v any) Series {
 			s.data[i] = int64(val.Value)
 		} else {
 			s.data[i] = 0
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 		}
 
 	case enchanter.NullableInt16:
@@ -79,7 +81,7 @@ func (s Int64s) Set(i int, v any) Series {
 			s.data[i] = int64(val.Value)
 		} else {
 			s.data[i] = 0
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 		}
 
 	case enchanter.NullableInt:
@@ -88,7 +90,7 @@ func (s Int64s) Set(i int, v any) Series {
 			s.data[i] = int64(val.Value)
 		} else {
 			s.data[i] = 0
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 		}
 
 	case enchanter.NullableInt64:
@@ -97,13 +99,14 @@ func (s Int64s) Set(i int, v any) Series {
 			s.data[i] = val.Value
 		} else {
 			s.data[i] = 0
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 		}
 
 	default:
 		return Errors{fmt.Sprintf("Int64s.Set: invalid type %T", v)}
 	}
 
+	markNull(s.nullMask, i, null)
 	s.sorted = enchanter.SORTED_NONE
 	return s
 }
