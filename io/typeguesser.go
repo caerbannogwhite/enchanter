@@ -6,6 +6,7 @@ import (
 	"math"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/caerbannogwhite/enchanter"
@@ -13,29 +14,62 @@ import (
 	"github.com/caerbannogwhite/enchanter/series"
 )
 
+// typeBucket counts the cells of a column by what they look like.
 type typeBucket struct {
 	nullCount     int
 	boolCount     int
 	intCount      int
+	bigCount      int // whole numbers that do not fit in an int64
 	floatCount    int
 	stringCount   int
+	dataCount     int // the part of stringCount that must not become null
 	dateCount     int
 	datetimeCount int
+	orders        [4]int // the dates, also those with a time, by their dateOrder
 }
 
-// Get the most common type in the bucket and whether it is the only type
+// Get the most common type in the bucket and whether it is the only type. Whole
+// numbers and decimals count as one type, which is Float64 as soon as there is a
+// decimal. Without one, a number that does not fit in an int64 makes it a String.
 func (tb *typeBucket) getMostCommonType() (meta.BaseType, bool) {
+	numberCount := tb.intCount + tb.bigCount + tb.floatCount
 	timeCount := tb.dateCount + tb.datetimeCount
-	if tb.boolCount > tb.intCount && tb.boolCount > tb.floatCount && tb.boolCount > tb.stringCount && tb.boolCount > timeCount {
-		return meta.BoolType, tb.nullCount+tb.intCount+tb.floatCount+tb.stringCount+timeCount == 0
-	} else if tb.intCount > tb.floatCount && tb.intCount > tb.stringCount && tb.intCount > timeCount {
-		return meta.Int64Type, tb.nullCount+tb.boolCount+tb.floatCount+tb.stringCount+timeCount == 0
-	} else if tb.floatCount > tb.stringCount && tb.floatCount > timeCount {
-		return meta.Float64Type, tb.nullCount+tb.boolCount+tb.intCount+tb.stringCount+timeCount == 0
+	total := tb.nullCount + tb.boolCount + numberCount + tb.stringCount + timeCount
+
+	if tb.boolCount > numberCount && tb.boolCount > tb.stringCount && tb.boolCount > timeCount {
+		return meta.BoolType, total == tb.boolCount
+	} else if numberCount > tb.stringCount && numberCount > timeCount {
+		switch {
+		case tb.floatCount > 0:
+			return meta.Float64Type, total == numberCount
+		case tb.bigCount > 0:
+			return meta.StringType, false
+		}
+		return meta.Int64Type, total == numberCount
 	} else if timeCount > tb.stringCount {
-		return meta.TimeType, tb.nullCount+tb.boolCount+tb.intCount+tb.floatCount+tb.stringCount == 0
+		return meta.TimeType, total == timeCount
 	}
-	return meta.StringType, tb.nullCount+tb.boolCount+tb.intCount+tb.floatCount+timeCount == 0
+	return meta.StringType, total == tb.stringCount
+}
+
+// losesData returns if a cell that holds data has no value of the given type.
+func (tb *typeBucket) losesData(t meta.BaseType) bool {
+	numberCount := tb.intCount + tb.bigCount + tb.floatCount
+	timeCount := tb.dateCount + tb.datetimeCount
+	switch t {
+	case meta.Int64Type, meta.Float64Type:
+		return timeCount+tb.dataCount > 0
+	case meta.TimeType:
+		return numberCount+tb.dataCount > 0
+	}
+	return numberCount+timeCount+tb.dataCount > 0
+}
+
+// holdsData returns if a cell must not become null when it has no value of the type
+// of its column. Such a cell has a digit in it, as in 1.234,5 or 31 Jan 2020. The
+// exception is what a spreadsheet shows for a division by zero.
+func holdsData(cell string) bool {
+	return strings.ContainsAny(cell, "0123456789") && cell != "#DIV/0!"
 }
 
 type typeGuesser struct {
@@ -55,6 +89,17 @@ type typeGuesser struct {
 
 // Get the regexes for guessing data types
 func newTypeGuesser(nullValues bool) typeGuesser {
+	// Dates are YYYY-MM-DD, MM-DD-YYYY, DD-MM-YYYY, MM-DD-YY or DD-MM-YY, with -
+	// or / between the numbers. Times are HH:MM or HH:MM:SS, with a fraction of a
+	// second or with AM or PM. atoTime reads them.
+	const (
+		month = `(0[1-9]|1[0-2])`
+		day   = `(0[1-9]|[12]\d|3[01])`
+		year  = `(\d{4}|\d{2})`
+		date  = `(\d{4}[-/]` + month + `[-/]` + day + `|` + month + `[-/]` + day + `[-/]` + year + `|` + day + `[-/]` + month + `[-/]` + year + `)`
+		clock = `([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?( *[AP]M)?`
+	)
+
 	return typeGuesser{
 		nullValues,
 		regexp.MustCompile(`^([Nn][Uu][Ll][Ll])$|^([Nn][Aa][Nn]?)$|^([Nn]/[Aa])$|^$`),
@@ -63,10 +108,8 @@ func newTypeGuesser(nullValues bool) typeGuesser {
 		regexp.MustCompile(`^[Ff]([Aa][Ll][Ss][Ee])?$`),
 		regexp.MustCompile(`^[-+]?[0-9]+$`),
 		regexp.MustCompile(`^[-+]?[0-9]*\.?[0-9]+([eE][-+]?[0-9]+)?$`),
-		// Date patterns: YYYY-MM-DD, MM/DD/YYYY, DD/MM/YYYY, MM/DD/YY, DD/MM/YY
-		regexp.MustCompile(`^(19|20)\d{2}[-/](0[1-9]|1[0-2])[-/](0[1-9]|[12]\d|3[01])$|^(0[1-9]|1[0-2])[-/](0[1-9]|[12]\d|3[01])[-/]((19|20)\d{2}|\d{2})$|^(0[1-9]|[12]\d|3[01])[-/](0[1-9]|1[0-2])[-/]((19|20)\d{2}|\d{2})$`),
-		// Datetime patterns: YYYY-MM-DD HH:MM:SS, MM/DD/YYYY HH:MM:SS, MM/DD/YY HH:MM:SS, etc.
-		regexp.MustCompile(`^(19|20)\d{2}[-/](0[1-9]|1[0-2])[-/](0[1-9]|[12]\d|3[01])\s+(0[0-9]|1[0-9]|2[0-3]):([0-5]\d)(:([0-5]\d))?(\s*[AP]M)?$|^(0[1-9]|1[0-2])[-/](0[1-9]|[12]\d|3[01])[-/]((19|20)\d{2}|\d{2})\s+(0[0-9]|1[0-9]|2[0-3]):([0-5]\d)(:([0-5]\d))?(\s*[AP]M)?$|^(0[1-9]|[12]\d|3[01])[-/](0[1-9]|1[0-2])[-/]((19|20)\d{2}|\d{2})\s+(0[0-9]|1[0-9]|2[0-3]):([0-5]\d)(:([0-5]\d))?(\s*[AP]M)?$`),
+		regexp.MustCompile(`^` + date + `$`),
+		regexp.MustCompile(`^` + date + ` +` + clock + `$`),
 		nil,
 	}
 }
@@ -76,71 +119,87 @@ func (tg *typeGuesser) setLength(length int) {
 }
 
 func (tg *typeGuesser) guessType(record string) meta.BaseType {
-	if tg.boolRegex.MatchString(record) {
-		return meta.BoolType
-	} else if tg.intRegex.MatchString(record) {
-		return meta.Int64Type
-	} else if tg.floatRegex.MatchString(record) {
-		return meta.Float64Type
-	} else if tg.datetimeRegex.MatchString(record) {
-		return meta.TimeType
-	} else if tg.dateRegex.MatchString(record) {
-		return meta.TimeType
-	}
-	return meta.StringType
+	var bucket typeBucket
+	tg.count(&bucket, record, false)
+	t, _ := bucket.getMostCommonType()
+	return t
 }
 
 func (tg *typeGuesser) guessTypes(records []string) {
 	for i, v := range records {
-		if tg.boolRegex.MatchString(v) {
-			tg.typeBuckets[i].boolCount++
-		} else if tg.intRegex.MatchString(v) {
-			tg.typeBuckets[i].intCount++
-		} else if tg.floatRegex.MatchString(v) {
-			tg.typeBuckets[i].floatCount++
-		} else if tg.datetimeRegex.MatchString(v) {
-			tg.typeBuckets[i].datetimeCount++
-		} else if tg.dateRegex.MatchString(v) {
-			tg.typeBuckets[i].dateCount++
-		} else {
-			tg.typeBuckets[i].stringCount++
-		}
+		tg.count(&tg.typeBuckets[i], v, false)
 	}
 }
 
 func (tg *typeGuesser) guessTypesNulls(records []string) {
 	for i, v := range records {
-		if tg.boolRegex.MatchString(v) {
-			tg.typeBuckets[i].boolCount++
-		} else if tg.intRegex.MatchString(v) {
-			tg.typeBuckets[i].intCount++
-		} else if tg.floatRegex.MatchString(v) {
-			tg.typeBuckets[i].floatCount++
-		} else if tg.datetimeRegex.MatchString(v) {
-			tg.typeBuckets[i].datetimeCount++
-		} else if tg.dateRegex.MatchString(v) {
-			tg.typeBuckets[i].dateCount++
-		} else if tg.nullRegex.MatchString(v) {
-			tg.typeBuckets[i].nullCount++
-		} else {
-			tg.typeBuckets[i].stringCount++
+		tg.count(&tg.typeBuckets[i], v, true)
+	}
+}
+
+// count adds a cell to a bucket. A cell only counts as a number or a time when it
+// can be read as one.
+func (tg *typeGuesser) count(bucket *typeBucket, v string, nulls bool) {
+	isInt := tg.intRegex.MatchString(v)
+	isTime := func(pattern *regexp.Regexp) bool {
+		if !pattern.MatchString(v) {
+			return false
+		}
+		_, err := tg.atoTime(v)
+		return err == nil
+	}
+
+	if tg.boolRegex.MatchString(v) {
+		bucket.boolCount++
+		return
+	}
+	if isInt {
+		if _, err := strconv.ParseInt(v, 10, 64); err == nil {
+			bucket.intCount++
+			return
+		}
+	}
+	if isInt || tg.floatRegex.MatchString(v) {
+		if _, err := strconv.ParseFloat(v, 64); err == nil && isInt {
+			bucket.bigCount++
+			return
+		} else if err == nil {
+			bucket.floatCount++
+			return
+		}
+	}
+
+	switch {
+	case isTime(tg.datetimeRegex):
+		bucket.datetimeCount++
+		bucket.orders[orderOf(v)]++
+	case isTime(tg.dateRegex):
+		bucket.dateCount++
+		bucket.orders[orderOf(v)]++
+	case nulls && tg.nullRegex.MatchString(v):
+		bucket.nullCount++
+	default:
+		bucket.stringCount++
+		if holdsData(v) {
+			bucket.dataCount++
 		}
 	}
 }
 
+// getTypes returns the type of each column. Without null values it is the type
+// that all cells have, or String. With null values it is the most common one, and
+// the cells that do not have it become null. It is String when data would be lost
+// that way, or when there are dates that can be read in two ways.
 func (tg typeGuesser) getTypes() []meta.BaseType {
 	types := make([]meta.BaseType, len(tg.typeBuckets))
-	if tg.nullValues {
-		for i, v := range tg.typeBuckets {
-			types[i], _ = v.getMostCommonType()
-		}
-	} else {
+	for i, v := range tg.typeBuckets {
 		var onlyType bool
-		for i, v := range tg.typeBuckets {
-			types[i], onlyType = v.getMostCommonType()
-			if !onlyType {
-				types[i] = meta.StringType
-			}
+		types[i], onlyType = v.getMostCommonType()
+		if !onlyType && (!tg.nullValues || v.losesData(types[i])) {
+			types[i] = meta.StringType
+		}
+		if v.orders[monthFirst] > 0 && v.orders[dayFirst] > 0 && v.orders[eitherFirst] > 0 {
+			types[i] = meta.StringType
 		}
 	}
 	return types
@@ -155,47 +214,221 @@ func (tg typeGuesser) atoBool(s string) (bool, error) {
 	return false, fmt.Errorf("cannot convert \"%s\" to bool", s)
 }
 
-func (tg typeGuesser) atoTime(s string) (time.Time, error) {
-	// Try various date and datetime formats
-	formats := []string{
-		"2006-01-02 15:04:05",
-		"2006-01-02 15:04",
-		"2006-01-02",
-		"01/02/2006 15:04:05",
-		"01/02/2006 15:04",
-		"01/02/2006",
-		"02/01/2006 15:04:05",
-		"02/01/2006 15:04",
-		"02/01/2006",
-		"01-02-2006 15:04:05",
-		"01-02-2006 15:04",
-		"01-02-2006",
-		"02-01-2006 15:04:05",
-		"02-01-2006 15:04",
-		"02-01-2006",
-		"2006/01/02 15:04:05",
-		"2006/01/02 15:04",
-		"2006/01/02",
-		// Handle AM/PM formats
-		"2006-01-02 03:04:05 PM",
-		"2006-01-02 03:04 PM",
-		"01/02/2006 03:04:05 PM",
-		"01/02/2006 03:04 PM",
-		"02/01/2006 03:04:05 PM",
-		"02/01/2006 03:04 PM",
-	}
+// dateLayouts has the layouts of a date. The last four are the four before them
+// with the day first.
+var dateLayouts = [...]string{
+	"2006-01-02", "2006/01/02",
+	"01/02/2006", "01-02-2006", "01/02/06", "01-02-06",
+	"02/01/2006", "02-01-2006", "02/01/06", "02-01-06",
+}
 
-	for _, format := range formats {
-		if t, err := time.Parse(format, s); err == nil {
-			return t, nil
+// clockLayouts has the layouts of what follows a date. time.Parse also accepts a
+// fraction after the seconds.
+var clockLayouts = [...]string{"", " 15:04", " 15:04:05", " 03:04 PM", " 03:04:05 PM", " 03:04PM", " 03:04:05PM"}
+
+// timeLayouts has every layout of a date with every layout of a time.
+var timeLayouts = func() (all [len(dateLayouts)][len(clockLayouts)]string) {
+	for i, date := range dateLayouts {
+		for j, clock := range clockLayouts {
+			all[i][j] = date + clock
+		}
+	}
+	return all
+}()
+
+// atoTime reads a date, with or without a time. When the month or the day can be
+// the first number of the date, it is the month.
+func (tg typeGuesser) atoTime(s string) (time.Time, error) {
+	date, clock, hasClock := strings.Cut(s, " ")
+
+	var i, j int
+	switch {
+	case len(date) == 10 && date[4] == '-':
+		i = 0
+	case len(date) == 10 && date[4] == '/':
+		i = 1
+	case len(date) == 10 && date[2] == '/':
+		i = 2
+	case len(date) == 10:
+		i = 3
+	case len(date) == 8 && date[2] == '/':
+		i = 4
+	default:
+		i = 5
+	}
+	if hasClock {
+		j = strings.Count(clock, ":")
+		if strings.HasSuffix(clock, " AM") || strings.HasSuffix(clock, " PM") {
+			j += 2
+		} else if strings.HasSuffix(clock, "M") {
+			j += 4
 		}
 	}
 
+	if j < len(clockLayouts) {
+		if t, err := time.Parse(timeLayouts[i][j], s); err == nil {
+			return t, nil
+		}
+		if i >= 2 {
+			if t, err := time.Parse(timeLayouts[i+4][j], s); err == nil {
+				return t, nil
+			}
+		}
+	}
 	return time.Time{}, fmt.Errorf("cannot convert \"%s\" to time", s)
+}
+
+// A dateOrder says what comes first in a date.
+type dateOrder int
+
+const (
+	yearFirst   dateOrder = iota // also for 05/05/2020, where the order does not matter
+	monthFirst                   // 01/31/2020
+	dayFirst                     // 31/01/2020
+	eitherFirst                  // 03/04/2020 can be March 4 or April 3
+)
+
+// orderOf returns the order of a date that atoTime can read.
+func orderOf(date string) dateOrder {
+	if date[2] != '/' && date[2] != '-' {
+		return yearFirst
+	}
+	switch first, second := date[0:2], date[3:5]; {
+	case first > "12":
+		return dayFirst
+	case second > "12":
+		return monthFirst
+	case first != second:
+		return eitherFirst
+	}
+	return yearFirst
+}
+
+// A column collects the cells of a column of the file.
+type column interface {
+	add(cell string) error
+	series(ctx *enchanter.Context) (series.Series, error)
+}
+
+// cells is a column with elements of type T.
+type cells[T any, S series.Series] struct {
+	type_ meta.BaseType
+	parse func(cell string) (T, error)
+	build func(data []T, nullMask []bool, makeCopy bool, ctx *enchanter.Context) S
+	data  []T
+	nulls []bool // nil when the column cannot have nulls
+}
+
+func newCells[T any, S series.Series](
+	type_ meta.BaseType, nullValues bool, parse func(cell string) (T, error),
+	build func(data []T, nullMask []bool, makeCopy bool, ctx *enchanter.Context) S,
+) *cells[T, S] {
+	c := &cells[T, S]{type_: type_, parse: parse, build: build}
+	if nullValues {
+		c.nulls = []bool{}
+	}
+	return c
+}
+
+// add adds the value of a cell. A cell that has no value of this type is a null, or
+// an error when the column cannot have nulls or when the cell holds data.
+func (c *cells[T, S]) add(cell string) error {
+	v, err := c.parse(cell)
+	if err != nil && (c.nulls == nil || holdsData(cell)) {
+		return fmt.Errorf("%q is not of type %v", cell, c.type_)
+	}
+	c.data = append(c.data, v)
+	if c.nulls != nil {
+		c.nulls = append(c.nulls, err != nil)
+	}
+	return nil
+}
+
+func (c *cells[T, S]) series(ctx *enchanter.Context) (series.Series, error) {
+	return c.build(c.data, c.nulls, false, ctx), nil
+}
+
+// timeCells is a column of times. All its dates have the same order, so one date
+// such as 31/01/2020 says what 03/04/2020 is.
+type timeCells struct {
+	*cells[time.Time, series.Times]
+	examples [4]string // a date of each dateOrder
+	either   []int     // the rows with a date of the order eitherFirst
+}
+
+func (c *timeCells) add(cell string) error {
+	if err := c.cells.add(cell); err != nil {
+		return err
+	}
+	row := len(c.data) - 1
+	if c.nulls != nil && c.nulls[row] {
+		return nil
+	}
+	order := orderOf(cell)
+	c.examples[order] = cell
+	if order == eitherFirst {
+		c.either = append(c.either, row)
+	}
+	return nil
+}
+
+func (c *timeCells) series(ctx *enchanter.Context) (series.Series, error) {
+	if len(c.either) > 0 && c.examples[dayFirst] != "" {
+		if c.examples[monthFirst] != "" {
+			return nil, fmt.Errorf("%q starts with the month and %q with the day, so %q can be read in two ways",
+				c.examples[monthFirst], c.examples[dayFirst], c.examples[eitherFirst])
+		}
+		// atoTime took the first number for the month.
+		for _, row := range c.either {
+			t := c.data[row]
+			c.data[row] = time.Date(t.Year(), time.Month(t.Day()), int(t.Month()), t.Hour(), t.Minute(), t.Second(), t.Nanosecond(), time.UTC)
+		}
+	}
+	return c.cells.series(ctx)
+}
+
+// newColumn returns an empty column of the given type, or nil when the readers do
+// not support the type.
+func (tg *typeGuesser) newColumn(t meta.BaseType, ctx *enchanter.Context) column {
+	switch t {
+	case meta.BoolType:
+		return newCells(t, tg.nullValues, tg.atoBool, series.NewSeriesBool)
+
+	case meta.IntType:
+		return newCells(t, tg.nullValues, strconv.Atoi, series.NewSeriesInt)
+
+	case meta.Int64Type:
+		return newCells(t, tg.nullValues, func(s string) (int64, error) { return strconv.ParseInt(s, 10, 64) }, series.NewSeriesInt64)
+
+	case meta.Float64Type:
+		return newCells(t, tg.nullValues, func(s string) (float64, error) {
+			v, err := strconv.ParseFloat(s, 64)
+			if err != nil {
+				v = math.NaN()
+			}
+			return v, err
+		}, series.NewSeriesFloat64)
+
+	case meta.StringType:
+		return newCells(t, tg.nullValues, func(s string) (*string, error) { return ctx.StringPool.Put(s), nil }, series.NewSeriesStringFromPtrs)
+
+	case meta.TimeType:
+		return &timeCells{cells: newCells(t, tg.nullValues, tg.atoTime, series.NewSeriesTime)}
+
+	case meta.DurationType:
+		return newCells(t, tg.nullValues, time.ParseDuration, series.NewSeriesDuration)
+	}
+	return nil
 }
 
 type RowDataProvider interface {
 	Read() ([]string, error)
+}
+
+// A cellPosition is a RowDataProvider that knows where in the file a cell of the
+// last row is.
+type cellPosition interface {
+	position(cell int) string
 }
 
 // matchHeader checks that there is a column for each name in the header. Data
@@ -212,382 +445,89 @@ func matchHeader(columns []series.Series, names int, ctx *enchanter.Context) ([]
 	return columns, nil
 }
 
-// checkedRows checks that every row has the given number of fields.
-type checkedRows struct {
-	RowDataProvider
-	fields int
-	schema bool // the number comes from a schema, not from the first row
-}
-
-func (r checkedRows) Read() ([]string, error) {
-	record, err := r.RowDataProvider.Read()
-	if err == nil && len(record) != r.fields {
-		if r.schema {
-			return nil, fmt.Errorf("the schema has %d columns, the data has %d", r.fields, len(record))
-		}
-		return nil, fmt.Errorf("expected a row of %d fields, got %d", r.fields, len(record))
-	}
-	return record, err
-}
-
+// readRowData reads at most maxLen rows, or all of them when maxLen is negative.
+// Without a schema, the first guessDataTypeLen rows decide the types.
 func readRowData(reader RowDataProvider, nullValues bool, guessDataTypeLen int, maxLen int, schema *meta.Schema, ctx *enchanter.Context) ([]series.Series, error) {
-	var dataTypes []meta.BaseType
-	var recordsForGuessing [][]string
-
-	// Initialize TypeGuesser
 	tg := newTypeGuesser(nullValues)
-
 	if maxLen < 0 {
-		maxLen = math.MaxInt32
-	} else if guessDataTypeLen > maxLen {
-		guessDataTypeLen = maxLen
-	}
-
-	// Without rows there are no types to guess.
-	if schema == nil && maxLen == 0 {
-		return nil, nil
+		maxLen = math.MaxInt
 	}
 	guessDataTypeLen = max(1, guessDataTypeLen)
 
-	counter := 0
-
-	// Guess data types
-	if schema == nil {
-		recordsForGuessing = make([][]string, guessDataTypeLen)
-
-		// Read first record to get length
-		record, err := reader.Read()
-		counter++
-
-		if err != nil && err != io.EOF {
-			return nil, err
-		}
-		recordsForGuessing[0] = record
-
-		tg.setLength(len(record))
-		reader = checkedRows{reader, len(record), false}
-
-		if nullValues {
-			tg.guessTypesNulls(record)
-			for i := 1; i < guessDataTypeLen; i++ {
-				record, err := reader.Read()
-				counter++
-
-				if err != nil {
-					if err == io.EOF {
-						break
-					}
-					return nil, err
-				}
-				recordsForGuessing[i] = record
-				tg.guessTypesNulls(record)
+	var dataTypes []meta.BaseType
+	var firstRows [][]string
+	if schema != nil {
+		dataTypes = schema.GetDataTypes()
+	} else {
+		for len(firstRows) < min(guessDataTypeLen, maxLen) {
+			record, err := reader.Read()
+			if err == io.EOF {
+				break
 			}
-		} else {
-			tg.guessTypes(record)
-			for i := 1; i < guessDataTypeLen; i++ {
-				record, err := reader.Read()
-				counter++
-
-				if err != nil {
-					if err == io.EOF {
-						break
-					}
-					return nil, err
-				}
-				recordsForGuessing[i] = record
+			if err != nil {
+				return nil, err
+			}
+			if len(firstRows) == 0 {
+				tg.setLength(len(record))
+			} else if len(record) != len(firstRows[0]) {
+				return nil, fmt.Errorf("expected a row of %d fields, got %d", len(firstRows[0]), len(record))
+			}
+			if nullValues {
+				tg.guessTypesNulls(record)
+			} else {
 				tg.guessTypes(record)
 			}
+			firstRows = append(firstRows, record)
 		}
 		dataTypes = tg.getTypes()
-	} else
-
-	// Use schema
-	{
-		dataTypes = schema.GetDataTypes()
-		reader = checkedRows{reader, len(dataTypes), true}
 	}
 
-	nullMasks := make([][]bool, len(dataTypes))
-	if nullValues {
-		for i := range nullMasks {
-			nullMasks[i] = make([]bool, 0)
-		}
-	}
-
-	values := make([]interface{}, len(dataTypes))
-	for i := range values {
-		switch dataTypes[i] {
-		case meta.BoolType:
-			values[i] = make([]bool, 0)
-		case meta.IntType:
-			values[i] = make([]int, 0)
-		case meta.Int64Type:
-			values[i] = make([]int64, 0)
-		case meta.Float64Type:
-			values[i] = make([]float64, 0)
-		case meta.StringType:
-			values[i] = make([]*string, 0)
-		case meta.TimeType:
-			values[i] = make([]time.Time, 0)
-		}
-	}
-
-	// If no schema: add records for guessing to values
+	hint := ""
 	if schema == nil {
-		if nullValues {
-			for _, record := range recordsForGuessing {
-				for i, v := range record {
-					switch dataTypes[i] {
-					case meta.BoolType:
-						if b, err := tg.atoBool(v); err != nil {
-							nullMasks[i] = append(nullMasks[i], true)
-							values[i] = append(values[i].([]bool), false)
-						} else {
-							nullMasks[i] = append(nullMasks[i], false)
-							values[i] = append(values[i].([]bool), b)
-						}
+		hint = fmt.Sprintf(" (the type comes from the first %d rows, SetGuessDataTypeLen or SetSchema can change it)", len(firstRows))
+	}
 
-					case meta.IntType:
-						if d, err := strconv.Atoi(v); err != nil {
-							nullMasks[i] = append(nullMasks[i], true)
-							values[i] = append(values[i].([]int), 0)
-						} else {
-							nullMasks[i] = append(nullMasks[i], false)
-							values[i] = append(values[i].([]int), int(d))
-						}
+	columns := make([]column, len(dataTypes))
+	for i, t := range dataTypes {
+		if columns[i] = tg.newColumn(t, ctx); columns[i] == nil {
+			return nil, fmt.Errorf("the schema has a column of type %v, which is not supported", t)
+		}
+	}
 
-					case meta.Int64Type:
-						if d, err := strconv.ParseInt(v, 10, 64); err != nil {
-							nullMasks[i] = append(nullMasks[i], true)
-							values[i] = append(values[i].([]int64), 0)
-						} else {
-							nullMasks[i] = append(nullMasks[i], false)
-							values[i] = append(values[i].([]int64), d)
-						}
+	for row := 0; row < maxLen; row++ {
+		var record []string
+		var err error
+		if row < len(firstRows) {
+			record = firstRows[row]
+		} else if record, err = reader.Read(); err == io.EOF {
+			break
+		} else if err != nil {
+			return nil, err
+		}
 
-					case meta.Float64Type:
-						if f, err := strconv.ParseFloat(v, 64); err != nil {
-							nullMasks[i] = append(nullMasks[i], true)
-							values[i] = append(values[i].([]float64), math.NaN())
-						} else {
-							nullMasks[i] = append(nullMasks[i], false)
-							values[i] = append(values[i].([]float64), f)
-						}
-
-					case meta.StringType:
-						nullMasks[i] = append(nullMasks[i], false)
-						values[i] = append(values[i].([]*string), ctx.StringPool.Put(v))
-
-					case meta.TimeType:
-						if t, err := tg.atoTime(v); err != nil {
-							nullMasks[i] = append(nullMasks[i], true)
-							values[i] = append(values[i].([]time.Time), time.Time{})
-						} else {
-							nullMasks[i] = append(nullMasks[i], false)
-							values[i] = append(values[i].([]time.Time), t)
-						}
-					}
-				}
+		if len(record) != len(columns) {
+			if schema != nil {
+				return nil, fmt.Errorf("the schema has %d columns, the data has %d", len(columns), len(record))
 			}
-		} else {
-			for _, record := range recordsForGuessing {
-				for i, v := range record {
-					switch dataTypes[i] {
-					case meta.BoolType:
-						b, err := tg.atoBool(v)
-						if err != nil {
-							return nil, err
-						}
-						values[i] = append(values[i].([]bool), b)
-
-					case meta.IntType:
-						d, err := strconv.Atoi(v)
-						if err != nil {
-							return nil, err
-						}
-						values[i] = append(values[i].([]int), int(d))
-
-					case meta.Int64Type:
-						d, err := strconv.ParseInt(v, 10, 64)
-						if err != nil {
-							return nil, err
-						}
-						values[i] = append(values[i].([]int64), d)
-
-					case meta.Float64Type:
-						f, err := strconv.ParseFloat(v, 64)
-						if err != nil {
-							return nil, err
-						}
-						values[i] = append(values[i].([]float64), f)
-
-					case meta.StringType:
-						values[i] = append(values[i].([]*string), ctx.StringPool.Put(v))
-
-					case meta.TimeType:
-						t, err := tg.atoTime(v)
-						if err != nil {
-							return nil, err
-						}
-						values[i] = append(values[i].([]time.Time), t)
-					}
+			return nil, fmt.Errorf("expected a row of %d fields, got %d", len(columns), len(record))
+		}
+		for i, cell := range record {
+			if err := columns[i].add(cell); err != nil {
+				position := fmt.Sprintf("row %d, column %d", row+1, i+1)
+				if p, ok := reader.(cellPosition); ok {
+					position = p.position(i)
 				}
+				return nil, fmt.Errorf("%s: %w%s", position, err, hint)
 			}
 		}
 	}
 
-	if nullValues {
-		for {
-			if counter >= maxLen {
-				break
-			}
-
-			record, err := reader.Read()
-			counter++
-
-			if err != nil {
-				if err == io.EOF {
-					break
-				}
-				return nil, err
-			}
-
-			for i, v := range record {
-				switch dataTypes[i] {
-				case meta.BoolType:
-					if b, err := tg.atoBool(v); err != nil {
-						nullMasks[i] = append(nullMasks[i], true)
-						values[i] = append(values[i].([]bool), false)
-					} else {
-						nullMasks[i] = append(nullMasks[i], false)
-						values[i] = append(values[i].([]bool), b)
-					}
-
-				case meta.IntType:
-					if d, err := strconv.Atoi(v); err != nil {
-						nullMasks[i] = append(nullMasks[i], true)
-						values[i] = append(values[i].([]int), 0)
-					} else {
-						nullMasks[i] = append(nullMasks[i], false)
-						values[i] = append(values[i].([]int), int(d))
-					}
-
-				case meta.Int64Type:
-					if d, err := strconv.ParseInt(v, 10, 64); err != nil {
-						nullMasks[i] = append(nullMasks[i], true)
-						values[i] = append(values[i].([]int64), 0)
-					} else {
-						nullMasks[i] = append(nullMasks[i], false)
-						values[i] = append(values[i].([]int64), d)
-					}
-
-				case meta.Float64Type:
-					if f, err := strconv.ParseFloat(v, 64); err != nil {
-						nullMasks[i] = append(nullMasks[i], true)
-						values[i] = append(values[i].([]float64), math.NaN())
-					} else {
-						nullMasks[i] = append(nullMasks[i], false)
-						values[i] = append(values[i].([]float64), f)
-					}
-
-				case meta.StringType:
-					nullMasks[i] = append(nullMasks[i], false)
-					values[i] = append(values[i].([]*string), ctx.StringPool.Put(v))
-
-				case meta.TimeType:
-					if t, err := tg.atoTime(v); err != nil {
-						nullMasks[i] = append(nullMasks[i], true)
-						values[i] = append(values[i].([]time.Time), time.Time{})
-					} else {
-						nullMasks[i] = append(nullMasks[i], false)
-						values[i] = append(values[i].([]time.Time), t)
-					}
-				}
-			}
-		}
-	} else {
-		for {
-			if counter >= maxLen {
-				break
-			}
-
-			record, err := reader.Read()
-			counter++
-
-			if err != nil {
-				if err == io.EOF {
-					break
-				}
-				return nil, err
-			}
-
-			for i, v := range record {
-				switch dataTypes[i] {
-				case meta.BoolType:
-					b, err := tg.atoBool(v)
-					if err != nil {
-						return nil, err
-					}
-					values[i] = append(values[i].([]bool), b)
-
-				case meta.IntType:
-					d, err := strconv.Atoi(v)
-					if err != nil {
-						return nil, err
-					}
-					values[i] = append(values[i].([]int), int(d))
-
-				case meta.Int64Type:
-					d, err := strconv.ParseInt(v, 10, 64)
-					if err != nil {
-						return nil, err
-					}
-					values[i] = append(values[i].([]int64), d)
-
-				case meta.Float64Type:
-					f, err := strconv.ParseFloat(v, 64)
-					if err != nil {
-						return nil, err
-					}
-					values[i] = append(values[i].([]float64), f)
-
-				case meta.StringType:
-					values[i] = append(values[i].([]*string), ctx.StringPool.Put(v))
-
-				case meta.TimeType:
-					t, err := tg.atoTime(v)
-					if err != nil {
-						return nil, err
-					}
-					values[i] = append(values[i].([]time.Time), t)
-				}
-			}
+	_series := make([]series.Series, len(columns))
+	for i, c := range columns {
+		var err error
+		if _series[i], err = c.series(ctx); err != nil {
+			return nil, fmt.Errorf("column %d: %w%s", i+1, err, hint)
 		}
 	}
-
-	// Create series
-	_series := make([]series.Series, len(dataTypes))
-	for i := range dataTypes {
-		switch dataTypes[i] {
-		case meta.BoolType:
-			_series[i] = series.NewSeriesBool(values[i].([]bool), nullMasks[i], false, ctx)
-
-		case meta.IntType:
-			_series[i] = series.NewSeriesInt(values[i].([]int), nullMasks[i], false, ctx)
-
-		case meta.Int64Type:
-			_series[i] = series.NewSeriesInt64(values[i].([]int64), nullMasks[i], false, ctx)
-
-		case meta.Float64Type:
-			_series[i] = series.NewSeriesFloat64(values[i].([]float64), nullMasks[i], false, ctx)
-
-		case meta.StringType:
-			_series[i] = series.NewSeriesStringFromPtrs(values[i].([]*string), nullMasks[i], false, ctx)
-
-		case meta.TimeType:
-			_series[i] = series.NewSeriesTime(values[i].([]time.Time), nullMasks[i], false, ctx)
-		}
-	}
-
 	return _series, nil
 }

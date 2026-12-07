@@ -15,6 +15,18 @@ import (
 	"github.com/caerbannogwhite/enchanter/meta"
 )
 
+// CsvReader reads a CSV file. Without a schema, the first rows decide the type of
+// each column:
+//
+//   - Bool for true, false, t and f, in upper or lower case
+//   - Int64 for whole numbers, and Float64 when there are also decimals
+//   - Time for dates, with or without a time
+//   - String for all other text, and when the cells have several types
+//
+// A date can be 2020-01-31, 01/31/2020, 31/01/2020, 01/31/20 or 31/01/20, with / or -
+// between the numbers. All dates of a column have the same order. When there is
+// 31/01/2020 in the column, 03/04/2020 is April 3. When no date shows the order, the
+// month comes first.
 type CsvReader struct {
 	header           bool
 	rows             int
@@ -51,6 +63,9 @@ func (r *CsvReader) SetDelimiter(delimiter rune) *CsvReader {
 	return r
 }
 
+// SetGuessDataTypeLen sets how many rows decide the types when there is no schema.
+// The default is 1000. A later cell that does not have the type of its column is an
+// error.
 func (r *CsvReader) SetGuessDataTypeLen(guessDataTypeLen int) *CsvReader {
 	r.guessDataTypeLen = guessDataTypeLen
 	return r
@@ -66,6 +81,11 @@ func (r *CsvReader) SetPath(path string) *CsvReader {
 	return r
 }
 
+// SetNullValues sets if bools, numbers and times can be null. The default is false,
+// and a column of numbers with an empty cell is read as text. With true, a cell that
+// does not have the type of its column becomes null, such as an empty cell, NA or
+// unknown between numbers. A cell with a digit in it holds data and never becomes
+// null. Text is never null.
 func (r *CsvReader) SetNullValues(nullValues bool) *CsvReader {
 	r.nullValues = nullValues
 	return r
@@ -76,6 +96,8 @@ func (r *CsvReader) SetReader(reader io.Reader) *CsvReader {
 	return r
 }
 
+// SetSchema sets the type of every column. Durations such as 1h30m0s are only read
+// with a schema.
 func (r *CsvReader) SetSchema(schema *meta.Schema) *CsvReader {
 	r.schema = schema
 	return r
@@ -119,6 +141,11 @@ func (r csvRows) Read() ([]string, error) {
 		err = fmt.Errorf("line %d: %w: expected %d, got %d", line, csv.ErrFieldCount, r.FieldsPerRecord, len(record))
 	}
 	return record, err
+}
+
+func (r csvRows) position(cell int) string {
+	line, _ := r.FieldPos(cell)
+	return fmt.Sprintf("line %d, column %d", line, cell+1)
 }
 
 // readCsv reads a CSV file and returns a IoData.

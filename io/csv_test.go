@@ -499,9 +499,17 @@ func Test_IoCsv_WriteQuotingModes(t *testing.T) {
 
 // int64Schema returns a schema of n Int64 columns.
 func int64Schema(n int) *meta.Schema {
+	types := make([]meta.BaseType, n)
+	for i := range types {
+		types[i] = meta.Int64Type
+	}
+	return schemaOf(types...)
+}
+
+func schemaOf(types ...meta.BaseType) *meta.Schema {
 	schema := meta.InitSchema()
-	for i := 0; i < n; i++ {
-		schema.AddPrimitive(meta.Primitive{Base: meta.Int64Type})
+	for _, t := range types {
+		schema.AddPrimitive(meta.Primitive{Base: t})
 	}
 	return &schema
 }
@@ -520,7 +528,7 @@ func Test_IoCsv_ReadRowsOfAnotherLength(t *testing.T) {
 		{"more fields than names", "a,b\n1,2,3\n4,5,6\n", "line 2"},
 		{"fewer fields than names", "a,b\n1\n2\n", "line 2"},
 		{"a delimiter at the end of the rows", "a,b\n1,2,\n3,4,\n", "line 2"},
-		{"after a line break in a cell", "a,b\n\"1\n1\",2\n3\n", "line 4"},
+		{"after a line break in a cell", "a,b\n\"x\ny\",2\n3\n", "line 4"},
 	} {
 		for _, guessLen := range []int{1, 100} {
 			for _, nullValues := range []bool{false, true} {
@@ -568,7 +576,8 @@ func Test_IoCsv_ReadSchemaOfAnotherLength(t *testing.T) {
 }
 
 // Whatever the lengths of the rows are, the reader returns an error or columns
-// of the same length.
+// of the same length. There is also an error for a cell that does not have the type
+// of the first rows.
 func Test_IoCsv_ReadRandomRows(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	for round := 0; round < 3000; round++ {
@@ -588,8 +597,9 @@ func Test_IoCsv_ReadRandomRows(t *testing.T) {
 		}
 		text := strings.Join(rows, "\n") + "\n"
 		header := rng.Intn(2) == 0
+		guessLen := 1 + rng.Intn(5)
 
-		iod := FromCsv(ctx).SetReader(strings.NewReader(text)).SetHeader(header).SetGuessDataTypeLen(1 + rng.Intn(4)).SetNullValues(true).Read()
+		iod := FromCsv(ctx).SetReader(strings.NewReader(text)).SetHeader(header).SetGuessDataTypeLen(guessLen).SetNullValues(true).Read()
 		if len(lengths) > 1 {
 			if iod.Error == nil {
 				t.Fatalf("expected an error for\n%s", text)
@@ -597,6 +607,9 @@ func Test_IoCsv_ReadRandomRows(t *testing.T) {
 			continue
 		}
 		if iod.Error != nil {
+			if guessLen < len(rows) && strings.Contains(iod.Error.Error(), "is not of type") {
+				continue
+			}
 			t.Fatalf("%v for\n%s", iod.Error, text)
 		}
 		want := len(rows)

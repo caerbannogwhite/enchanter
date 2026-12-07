@@ -57,16 +57,21 @@ func (r *XlsxReader) SetRows(rows int) *XlsxReader {
 	return r
 }
 
+// SetGuessDataTypeLen sets how many rows decide the types when there is no schema.
+// The rules are those of CsvReader.
 func (r *XlsxReader) SetGuessDataTypeLen(guessDataTypeLen int) *XlsxReader {
 	r.guessDataTypeLen = guessDataTypeLen
 	return r
 }
 
+// SetNullValues sets if bools, numbers and times can be null. The rules are those of
+// CsvReader.
 func (r *XlsxReader) SetNullValues(nullValues bool) *XlsxReader {
 	r.nullValues = nullValues
 	return r
 }
 
+// SetSchema sets the type of every column.
 func (r *XlsxReader) SetSchema(schema *meta.Schema) *XlsxReader {
 	r.schema = schema
 	return r
@@ -134,6 +139,11 @@ func (r *xlsxRowReader) Read() ([]string, error) {
 	}
 
 	return values, nil
+}
+
+// position gives the name that the cell has in a spreadsheet, such as B7.
+func (r *xlsxRowReader) position(cell int) string {
+	return "cell " + xlsx.GetCellIDStringFromCoords(cell, r.row-1)
 }
 
 func readXlsx(

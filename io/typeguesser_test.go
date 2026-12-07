@@ -261,7 +261,7 @@ func TestTypeBucketGetMostCommonType(t *testing.T) {
 		},
 		{
 			typeBucket{intCount: 8, floatCount: 3, stringCount: 1},
-			meta.Int64Type,
+			meta.Float64Type,
 			false,
 		},
 		{

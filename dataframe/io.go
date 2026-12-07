@@ -62,6 +62,9 @@ func (r *CsvReader) SetDelimiter(delimiter rune) *CsvReader {
 	return r
 }
 
+// SetGuessDataTypeLen sets how many rows decide the types of the columns when there
+// is no schema. The default is 1000. A later cell that does not have the type of its
+// column is an error.
 func (r *CsvReader) SetGuessDataTypeLen(guessDataTypeLen int) *CsvReader {
 	r.reader = r.reader.SetGuessDataTypeLen(guessDataTypeLen)
 	return r
@@ -77,6 +80,11 @@ func (r *CsvReader) SetPath(path string) *CsvReader {
 	return r
 }
 
+// SetNullValues sets if bools, numbers and times can be null. The default is false,
+// and a column of numbers with an empty cell is read as text. With true, a cell that
+// does not have the type of its column becomes null, such as an empty cell, NA or
+// unknown between numbers. A cell with a digit in it holds data and never becomes
+// null. Text is never null.
 func (r *CsvReader) SetNullValues(nullValues bool) *CsvReader {
 	r.reader = r.reader.SetNullValues(nullValues)
 	return r
@@ -87,6 +95,8 @@ func (r *CsvReader) SetReader(reader io.Reader) *CsvReader {
 	return r
 }
 
+// SetSchema sets the type of every column. Durations such as 1h30m0s are only read
+// with a schema.
 func (r *CsvReader) SetSchema(schema *meta.Schema) *CsvReader {
 	r.reader = r.reader.SetSchema(schema)
 	return r
@@ -400,16 +410,21 @@ func (r *XlsxReader) SetRows(rows int) *XlsxReader {
 	return r
 }
 
+// SetGuessDataTypeLen sets how many rows decide the types of the columns when there
+// is no schema. The rules are those of CsvReader.
 func (r *XlsxReader) SetGuessDataTypeLen(guessDataTypeLen int) *XlsxReader {
 	r.reader = r.reader.SetGuessDataTypeLen(guessDataTypeLen)
 	return r
 }
 
+// SetNullValues sets if bools, numbers and times can be null. The rules are those of
+// CsvReader.
 func (r *XlsxReader) SetNullValues(nullValues bool) *XlsxReader {
 	r.reader = r.reader.SetNullValues(nullValues)
 	return r
 }
 
+// SetSchema sets the type of every column.
 func (r *XlsxReader) SetSchema(schema *meta.Schema) *XlsxReader {
 	r.reader = r.reader.SetSchema(schema)
 	return r
