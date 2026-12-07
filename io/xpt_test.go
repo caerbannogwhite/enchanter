@@ -1,6 +1,7 @@
 package io
 
 import (
+	"encoding/binary"
 	"math"
 	"math/rand"
 	"os"
@@ -63,6 +64,34 @@ func Test_IoXpt_WriteDurations(t *testing.T) {
 	for name, want := range map[string][]string{"a": {"1", "2", "3"}, "d": {"1.5", "3600", "Na"}, "c": {"10", "20", "30"}} {
 		if got := back.ByName(name).DataAsString(); !reflect.DeepEqual(got, want) {
 			t.Errorf("column %s: expected %v, got %v", name, want, got)
+		}
+	}
+}
+
+// The label of a missing value is not a number: A was read as 131072. It is a null, and
+// it keeps its label when the data is written again.
+func Test_IoXpt_MissingValueWithLabel(t *testing.T) {
+	label := func(b byte) float64 {
+		v, err := (&SasFloat{b, 0, 0, 0, 0, 0, 0, 0}).ToIeee(binary.BigEndian)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	iod := NewIoData(ctx)
+	iod.AddSeries(series.NewSeriesFloat64([]float64{label('A'), 131072, label('_'), math.NaN(), 7}, []bool{true, false, false, false, true}, false, ctx), SeriesMeta{Name: "a"})
+
+	for i := 0; i < 2; i++ {
+		iod = xptRoundTrip(t, iod)
+		if got, want := iod.Series[0].DataAsString(), []string{"Na", "131072", "Na", "Na", "Na"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("expected %v, got %v", want, got)
+		}
+		var labels []bool
+		for _, v := range iod.Series[0].(series.Float64s).Float64s() {
+			labels = append(labels, IsIbmSpecialMissingValue(v))
+		}
+		if want := []bool{true, false, true, false, false}; !reflect.DeepEqual(labels, want) {
+			t.Errorf("expected labels at %v, got %v", want, labels)
 		}
 	}
 }

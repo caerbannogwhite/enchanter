@@ -1395,6 +1395,9 @@ func (w *XptWriter) writeXptV89(out io.Writer) error {
 				var val float64
 				if _series.IsNull(i) {
 					val = math.NaN()
+					if s, ok := _series.(series.Float64s); ok && IsIbmSpecialMissingValue(s.Float64s()[i]) {
+						val = s.Float64s()[i]
+					}
 				} else {
 					switch s := _series.(type) {
 					case series.Bools:
