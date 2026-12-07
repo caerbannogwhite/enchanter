@@ -33,8 +33,8 @@ func elements(s series.Series) []any {
 }
 
 // The type of a column must not lose data. With SetNullValues, cells could become
-// null because most of the column had another type: 30.5 between whole numbers,
-// or every date with a year of two digits.
+// null because most of the column had another type: 30.5 between whole numbers, M
+// between bools (F is a bool), or every date with a year of two digits.
 func Test_Guess_NoDataIsLost(t *testing.T) {
 	day := func(y, m, d int) time.Time { return time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC) }
 
@@ -49,8 +49,9 @@ func Test_Guess_NoDataIsLost(t *testing.T) {
 		{[]string{"10", "20", "30.5"}, meta.Float64Type, meta.Float64Type, []any{10.0, 20.0, 30.5}},
 		{[]string{"10.5", "20", "30"}, meta.Float64Type, meta.Float64Type, []any{10.5, 20.0, 30.0}},
 		{[]string{"10", "20", "", "30.5"}, meta.StringType, meta.Float64Type, []any{10.0, 20.0, nil, 30.5}},
-		{[]string{"10", "-", "20", "missing"}, meta.StringType, meta.StringType, []any{"10", "-", "20", "missing"}},
-		{[]string{"10", "-", "20", "30"}, meta.StringType, meta.Int64Type, []any{int64(10), nil, int64(20), int64(30)}},
+		{[]string{"10", "-", "missing", "NA"}, meta.StringType, meta.Int64Type, []any{int64(10), nil, nil, nil}},
+		{[]string{"3.5", "2", "7", "negative"}, meta.StringType, meta.StringType, []any{"3.5", "2", "7", "negative"}},
+		{[]string{"1", "2", "3", "t"}, meta.StringType, meta.StringType, []any{"1", "2", "3", "t"}},
 		{[]string{"950", "1.234.567", "800", "720"}, meta.StringType, meta.StringType, []any{"950", "1.234.567", "800", "720"}},
 		{[]string{"1", "2", "3", "99999999999999999999"}, meta.StringType, meta.StringType, []any{"1", "2", "3", "99999999999999999999"}},
 		{[]string{"1.5", "99999999999999999999"}, meta.Float64Type, meta.Float64Type, []any{1.5, 1e20}},
@@ -61,11 +62,12 @@ func Test_Guess_NoDataIsLost(t *testing.T) {
 		{[]string{"10", "+Inf", "20"}, meta.Float64Type, meta.Float64Type, []any{10.0, math.Inf(1), 20.0}},
 		{[]string{"1.5", "-inf", "Inf", "-Infinity"}, meta.Float64Type, meta.Float64Type, []any{1.5, math.Inf(-1), math.Inf(1), math.Inf(-1)}},
 		{[]string{"inf", "info"}, meta.StringType, meta.StringType, []any{"inf", "info"}},
-		{[]string{"10", "20", "info"}, meta.StringType, meta.Int64Type, []any{int64(10), int64(20), nil}},
+		{[]string{"10", "20", "info"}, meta.StringType, meta.StringType, []any{"10", "20", "info"}},
 
 		// Bools.
 		{[]string{"true", "F", "t", "NA"}, meta.StringType, meta.BoolType, []any{true, false, true, nil}},
 		{[]string{"true", "false", "true", "1"}, meta.StringType, meta.StringType, []any{"true", "false", "true", "1"}},
+		{[]string{"F", "M", "F", "F", "NA"}, meta.StringType, meta.StringType, []any{"F", "M", "F", "F", "NA"}},
 
 		// Times.
 		{[]string{"01/31/20", "02/28/69", "12/01/68"}, meta.TimeType, meta.TimeType, []any{day(2020, 1, 31), day(1969, 2, 28), day(2068, 12, 1)}},
@@ -78,6 +80,8 @@ func Test_Guess_NoDataIsLost(t *testing.T) {
 		{[]string{"2020-01-31  10:20", "01/31/2020 02:30PM", "31/01/20 02:30:15.5 AM"}, meta.TimeType, meta.TimeType,
 			[]any{day(2020, 1, 31).Add(620 * time.Minute), day(2020, 1, 31).Add(870 * time.Minute), day(2020, 1, 31).Add(9015500 * time.Millisecond)}},
 		{[]string{"2020-01-31", "na", "2020-02-01"}, meta.StringType, meta.TimeType, []any{day(2020, 1, 31), nil, day(2020, 2, 1)}},
+		{[]string{"2020-01-31", "0000-00-00", "2020-02-01"}, meta.StringType, meta.TimeType, []any{day(2020, 1, 31), nil, day(2020, 2, 1)}}, // MySQL
+		{[]string{"2020-01-31", "open", "2020-02-01"}, meta.StringType, meta.StringType, []any{"2020-01-31", "open", "2020-02-01"}},
 		{[]string{"2020-01-31", "2020-02-30", "2020-03-01"}, meta.StringType, meta.StringType, []any{"2020-01-31", "2020-02-30", "2020-03-01"}},
 		{[]string{"12/25/2020", "12/5/2020", "12/26/2020"}, meta.StringType, meta.StringType, []any{"12/25/2020", "12/5/2020", "12/26/2020"}},
 		{[]string{"2020-01-31", "2020-02-01", "20200202"}, meta.StringType, meta.StringType, []any{"2020-01-31", "2020-02-01", "20200202"}},
@@ -131,7 +135,8 @@ func Test_Guess_NaNUnderNulls(t *testing.T) {
 func Test_Guess_CellsOfAnotherTypeLater(t *testing.T) {
 	for _, c := range []struct{ first, later string }{
 		{"10", "30.5"}, {"10", "+Inf"}, {"true", "-infinity"}, {"10", "99999999999999999999"}, {"1.5", "1.234,5"}, {"1.5", "1e999"},
-		{"true", "1"}, {"2020-01-31", "31 Jan 2020"}, {"2020-01-31", "2020-02-30"},
+		{"10", "negative"}, {"10", "t"}, {"true", "1"}, {"F", "M"},
+		{"2020-01-31", "31 Jan 2020"}, {"2020-01-31", "2020-02-30"}, {"2020-01-31", "open"},
 	} {
 		for _, nullValues := range []bool{false, true} {
 			iod := guessed([]string{c.first, c.first, `"` + c.later + `"`}, nullValues, 2)
@@ -152,14 +157,75 @@ func Test_Guess_CellsOfAnotherTypeLater(t *testing.T) {
 	if iod.Error == nil || !strings.Contains(iod.Error.Error(), "line 4, column 2") {
 		t.Errorf("expected an error for line 4, column 2, got %v", iod.Error)
 	}
+}
 
-	// Text that is no data is a null, as in the first rows.
-	iod = guessed([]string{"10", "20", "missing", "", "#DIV/0!", "30"}, true, 2)
-	if iod.Error != nil {
-		t.Fatal(iod.Error)
+// With SetNullValues, a text that stands for a missing value is a null. All other text
+// is data, and makes its column a text column. Any text without a digit could become
+// null, also the M of a column with F and M, and the zero date of MySQL could not.
+func Test_Guess_TextsOfNulls(t *testing.T) {
+	nulls := []string{
+		"", " ", "\t", "\u00a0", "NA", "na", "NaN", "nan", "-nan", "N/A", "n/a", "n.a.", "null", "NULL", "Null", "none", "None", "nil", "missing", "Unknown",
+		"<NA>", "(null)", "[NULL]", "<null>", "@N",
+		"-", "--", "\u2013", "\u2014", "\u2212", ".", "..", "...", "\u2026", "?", "*", "**", "/", ":", "_", "#", "####",
+		"#N/A", "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/D", "#NV", "#WERT!", "#VALORE!", // German and Italian too
+		"0000-00-00", "0000-00-00 00:00:00", "0000-00-00 00:00:00.000000", "0000/00/00", "00/00/0000", "00-00-0000 00:00",
 	}
-	if want, got := []any{int64(10), int64(20), nil, nil, nil, int64(30)}, elements(iod.Series[0]); !reflect.DeepEqual(got, want) {
-		t.Errorf("expected %v, got %v", want, got)
+	data := []string{
+		"M", "x", "N", "negative", "pending", "name", "nano", "nullable", "NA NA", "+", "$", "%", "\u221e", "\u00bd", "@@N", "#FF00AA", "#tag",
+		"0000-00-01", "0000-01-00", "00/00/00", "1.234,5", "1 000", "12%", "0x10",
+	}
+	replace := strings.NewReplacer("@", "\\")
+
+	for _, first := range []string{"10", "1.5", "true", "2020-01-31"} {
+		for _, guessLen := range []int{1, 100} { // the second cell is after the first rows, or one of them
+			for _, text := range nulls {
+				text = replace.Replace(text)
+				iod := guessed([]string{first, text, first}, true, guessLen)
+				isNaN := first == "1.5" && strings.EqualFold(text, "nan") // a number
+				if iod.Error != nil {
+					t.Errorf("%q after %s: %v", text, first, iod.Error)
+				} else if s := iod.Series[0]; isNaN {
+					if v, ok := s.Get(1).(float64); !ok || !math.IsNaN(v) || s.IsNull(1) {
+						t.Errorf("%q after %s: expected the number NaN, got %v of type %v", text, first, elements(s), s.Type())
+					}
+				} else if s.Type() == meta.StringType || s.IsNull(0) || !s.IsNull(1) || s.IsNull(2) {
+					t.Errorf("%q after %s: expected a null, got %v of type %v", text, first, elements(s), s.Type())
+				}
+			}
+			for _, text := range data {
+				text = replace.Replace(text)
+				iod := guessed([]string{first, `"` + text + `"`, first}, true, guessLen)
+				if guessLen == 1 {
+					if iod.Error == nil || !strings.Contains(iod.Error.Error(), fmt.Sprintf("%q", text)) {
+						t.Errorf("%q after %s: expected an error with the text, got %v", text, first, iod.Error)
+					}
+				} else if iod.Error != nil {
+					t.Errorf("%q after %s: %v", text, first, iod.Error)
+				} else if got, want := elements(iod.Series[0]), []any{first, text, first}; !reflect.DeepEqual(got, want) {
+					t.Errorf("%q after %s: expected the text of the file, got %v", text, first, got)
+				}
+			}
+		}
+	}
+
+	// A text column keeps them, and so does every column without SetNullValues. After
+	// the first rows, they are an error without SetNullValues.
+	for _, text := range nulls {
+		text = replace.Replace(text)
+		if iod := guessed([]string{"10", text}, false, 1); iod.Error == nil || !strings.Contains(iod.Error.Error(), "line 3") {
+			t.Errorf("%q after 10 without null values: expected an error for line 3, got %v", text, iod.Error)
+		}
+		for _, c := range []struct {
+			other string
+			nulls bool
+		}{{"x", true}, {"x", false}, {"10", false}, {text, true}} {
+			iod := guessed([]string{c.other, text}, c.nulls, 100)
+			if iod.Error != nil {
+				t.Errorf("%q after %s: %v", text, c.other, iod.Error)
+			} else if got, want := elements(iod.Series[0]), []any{c.other, text}; !reflect.DeepEqual(got, want) {
+				t.Errorf("%q after %s: expected the text of the file, got %v", text, c.other, got)
+			}
+		}
 	}
 }
 

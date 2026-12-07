@@ -22,19 +22,18 @@ type typeBucket struct {
 	bigCount      int // whole numbers that do not fit in an int64
 	floatCount    int
 	stringCount   int
-	dataCount     int // the part of stringCount that must not become null
 	dateCount     int
 	datetimeCount int
 	orders        [4]int // the dates, also those with a time, by their dateOrder
 }
 
-// Get the most common type in the bucket and whether it is the only type. Whole
-// numbers and decimals count as one type, which is Float64 as soon as there is a
-// decimal. Without one, a number that does not fit in an int64 makes it a String.
+// Get the most common type in the bucket and whether it is the only type besides the
+// nulls. Whole numbers and decimals count as one type, which is Float64 as soon as there
+// is a decimal. Without one, a number that does not fit in an int64 makes it a String.
 func (tb *typeBucket) getMostCommonType() (meta.BaseType, bool) {
 	numberCount := tb.intCount + tb.bigCount + tb.floatCount
 	timeCount := tb.dateCount + tb.datetimeCount
-	total := tb.nullCount + tb.boolCount + numberCount + tb.stringCount + timeCount
+	total := tb.boolCount + numberCount + tb.stringCount + timeCount
 
 	if tb.boolCount > numberCount && tb.boolCount > tb.stringCount && tb.boolCount > timeCount {
 		return meta.BoolType, total == tb.boolCount
@@ -52,32 +51,21 @@ func (tb *typeBucket) getMostCommonType() (meta.BaseType, bool) {
 	return meta.StringType, total == tb.stringCount
 }
 
-// losesData returns if a cell that holds data has no value of the given type.
-func (tb *typeBucket) losesData(t meta.BaseType) bool {
-	numberCount := tb.intCount + tb.bigCount + tb.floatCount
-	timeCount := tb.dateCount + tb.datetimeCount
-	switch t {
-	case meta.Int64Type, meta.Float64Type:
-		return timeCount+tb.dataCount > 0
-	case meta.TimeType:
-		return numberCount+tb.dataCount > 0
-	}
-	return numberCount+timeCount+tb.dataCount > 0
-}
-
 // infinityRegex matches an infinite number, as in +Inf, inf or -Infinity.
 var infinityRegex = regexp.MustCompile(`(?i)^[-+]?inf(inity)?$`)
 
-// holdsData returns if a cell must not become null when it has no value of the type
-// of its column. Such a cell has a digit in it, as in 1.234,5 or 31 Jan 2020, or is an
-// infinite number. The exception is what a spreadsheet shows for a division by zero.
-func holdsData(cell string) bool {
-	return strings.ContainsAny(cell, "0123456789") && cell != "#DIV/0!" || infinityRegex.MatchString(cell)
-}
+// nullRegex matches the texts for a missing value. All other text is data, which must
+// not become null.
+var nullRegex = regexp.MustCompile(`(?i)^(` + strings.Join([]string{
+	`[-–—−.…?*/:_#\s\pZ]*`,                                             // an empty cell, or only signs as in - and ?
+	`[<(\[#+-]?(null|nan?|n/a|n\.a\.|none|nil|missing|unknown)[>)\]]?`, // also <NA>, (null) and #N/A
+	`\\N`,                       // MySQL and PostgreSQL
+	`#(div/0!|n/d|nv|\pL+[!?])`, // the errors of a spreadsheet, #N/D is Italian and #NV German
+	`(0000[-/]00[-/]00|00[-/]00[-/]0000)( 00:00(:00(\.0+)?)?)?`, // MySQL has this date for no date
+}, `|`) + `)$`)
 
 type typeGuesser struct {
 	nullValues     bool
-	nullRegex      *regexp.Regexp
 	boolRegex      *regexp.Regexp
 	boolTrueRegex  *regexp.Regexp
 	boolFalseRegex *regexp.Regexp
@@ -105,7 +93,6 @@ func newTypeGuesser(nullValues bool) typeGuesser {
 
 	return typeGuesser{
 		nullValues,
-		regexp.MustCompile(`^([Nn][Uu][Ll][Ll])$|^([Nn][Aa][Nn]?)$|^([Nn]/[Aa])$|^$`),
 		regexp.MustCompile(`^[Tt]([Rr][Uu][Ee])?$|^[Ff]([Aa][Ll][Ss][Ee])?$`),
 		regexp.MustCompile(`^[Tt]([Rr][Uu][Ee])?$`),
 		regexp.MustCompile(`^[Ff]([Aa][Ll][Ss][Ee])?$`),
@@ -179,26 +166,22 @@ func (tg *typeGuesser) count(bucket *typeBucket, v string, nulls bool) {
 	case isTime(tg.dateRegex):
 		bucket.dateCount++
 		bucket.orders[orderOf(v)]++
-	case nulls && tg.nullRegex.MatchString(v):
+	case nulls && nullRegex.MatchString(v):
 		bucket.nullCount++
 	default:
 		bucket.stringCount++
-		if holdsData(v) {
-			bucket.dataCount++
-		}
 	}
 }
 
-// getTypes returns the type of each column. Without null values it is the type
-// that all cells have, or String. With null values it is the most common one, and
-// the cells that do not have it become null. It is String when data would be lost
-// that way, or when there are dates that can be read in two ways.
+// getTypes returns the type of each column. It is the type that all cells have, besides
+// the nulls. It is String when they have several types, or when there are dates that can
+// be read in two ways.
 func (tg typeGuesser) getTypes() []meta.BaseType {
 	types := make([]meta.BaseType, len(tg.typeBuckets))
 	for i, v := range tg.typeBuckets {
 		var onlyType bool
 		types[i], onlyType = v.getMostCommonType()
-		if !onlyType && (!tg.nullValues || v.losesData(types[i])) {
+		if !onlyType {
 			types[i] = meta.StringType
 		}
 		if v.orders[monthFirst] > 0 && v.orders[dayFirst] > 0 && v.orders[eitherFirst] > 0 {
@@ -320,6 +303,7 @@ type cells[T any, S series.Series] struct {
 	build func(data []T, nullMask []bool, makeCopy bool, ctx *enchanter.Context) S
 	data  []T
 	nulls []bool // nil when the column cannot have nulls
+	null  string // the text of the last null
 }
 
 func newCells[T any, S series.Series](
@@ -333,12 +317,15 @@ func newCells[T any, S series.Series](
 	return c
 }
 
-// add adds the value of a cell. A cell that has no value of this type is a null, or
-// an error when the column cannot have nulls or when the cell holds data.
+// add adds the value of a cell. A cell that has no value of this type is an error,
+// except for the text of a null in a column that can have nulls.
 func (c *cells[T, S]) add(cell string) error {
 	v, err := c.parse(cell)
-	if err != nil && (c.nulls == nil || holdsData(cell)) {
-		return fmt.Errorf("%q is not of type %v", cell, c.type_)
+	if err != nil {
+		if c.nulls == nil || cell != c.null && !nullRegex.MatchString(cell) {
+			return fmt.Errorf("%q is not of type %v", cell, c.type_)
+		}
+		c.null = cell
 	}
 	c.data = append(c.data, v)
 	if c.nulls != nil {

@@ -69,7 +69,7 @@ func (r *CsvReader) SetDelimiter(delimiter rune) *CsvReader {
 
 // SetGuessDataTypeLen sets how many rows decide the types of the columns when there
 // is no schema. The default is 1000. A later cell that does not have the type of its
-// column is an error.
+// column is an error, unless it is a null.
 func (r *CsvReader) SetGuessDataTypeLen(guessDataTypeLen int) *CsvReader {
 	r.reader = r.reader.SetGuessDataTypeLen(guessDataTypeLen)
 	return r
@@ -86,10 +86,10 @@ func (r *CsvReader) SetPath(path string) *CsvReader {
 }
 
 // SetNullValues sets if bools, numbers and times can be null. The default is false,
-// and a column of numbers with an empty cell is read as text. With true, a cell that
-// does not have the type of its column becomes null, such as an empty cell, NA or
-// unknown between numbers. A cell with a digit in it holds data and never becomes
-// null. Text is never null.
+// and a column of numbers with an empty cell is read as text. With true, an empty cell
+// is null, and so is a text for a missing value, such as NA, null, unknown or -. The
+// documentation of the CsvReader in the package io has the whole list. Any other text
+// is data and does not become null. A text column has no nulls.
 func (r *CsvReader) SetNullValues(nullValues bool) *CsvReader {
 	r.reader = r.reader.SetNullValues(nullValues)
 	return r

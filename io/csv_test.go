@@ -522,7 +522,7 @@ func schemaOf(types ...meta.BaseType) *meta.Schema {
 // A row with more or fewer fields than the first one is an error that names
 // the line. It used to crash, or to shift the values of the columns after it.
 func Test_IoCsv_ReadRowsOfAnotherLength(t *testing.T) {
-	schema := int64Schema(2)
+	schema := schemaOf(meta.StringType, meta.StringType)
 
 	for _, c := range []struct {
 		name, text string
@@ -544,9 +544,6 @@ func Test_IoCsv_ReadRowsOfAnotherLength(t *testing.T) {
 					for _, withSchema := range []bool{false, true} {
 						reader := FromCsv(ctx).SetReader(strings.NewReader(c.text)).SetHeader(header).SetGuessDataTypeLen(guessLen).SetNullValues(nullValues)
 						if withSchema {
-							if !nullValues && (!header || strings.Contains(c.text, "\"")) {
-								continue // the text is not a number, which is another error
-							}
 							reader = reader.SetSchema(schema)
 						}
 						iod := reader.Read()

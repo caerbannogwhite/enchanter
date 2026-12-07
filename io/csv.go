@@ -66,7 +66,7 @@ func (r *CsvReader) SetDelimiter(delimiter rune) *CsvReader {
 
 // SetGuessDataTypeLen sets how many rows decide the types when there is no schema.
 // The default is 1000. A later cell that does not have the type of its column is an
-// error.
+// error, unless it is a null.
 func (r *CsvReader) SetGuessDataTypeLen(guessDataTypeLen int) *CsvReader {
 	r.guessDataTypeLen = guessDataTypeLen
 	return r
@@ -83,10 +83,18 @@ func (r *CsvReader) SetPath(path string) *CsvReader {
 }
 
 // SetNullValues sets if bools, numbers and times can be null. The default is false,
-// and a column of numbers with an empty cell is read as text. With true, a cell that
-// does not have the type of its column becomes null, such as an empty cell, NA or
-// unknown between numbers. A cell with a digit in it and an infinite number hold data
-// and never become null. Text is never null.
+// and a column of numbers with an empty cell is read as text. With true, these cells
+// are null:
+//
+//   - an empty cell, and a cell that has only signs such as - or ?
+//   - NA, N/A, NaN, null, none, nil, missing and unknown, in upper or lower case, also
+//     as in <NA> or (null)
+//   - \N, which MySQL and PostgreSQL write
+//   - the errors of a spreadsheet, such as #DIV/0!
+//   - the date 0000-00-00
+//
+// Any other text is data and does not become null. A text column has no nulls. In a
+// column with decimals, NaN is a number.
 func (r *CsvReader) SetNullValues(nullValues bool) *CsvReader {
 	r.nullValues = nullValues
 	return r
