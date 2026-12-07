@@ -260,6 +260,9 @@ func (w *JsonWriter) Write() error {
 
 // XptReader reads XPT data into a DataFrame. Create one with ReadXpt,
 // configure it with the Set methods, then call Read.
+//
+// It returns the first data set of the file. Numbers with the SAS format DATE
+// are read as times.
 type XptReader struct {
 	reader *encio.XptReader
 }
