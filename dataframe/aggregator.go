@@ -2,8 +2,6 @@ package dataframe
 
 import (
 	"fmt"
-
-	"github.com/caerbannogwhite/enchanter/series"
 )
 
 type aggregatorBuilder struct {
@@ -153,9 +151,8 @@ func All(name string, opts ...AggOption) aggregator {
 ////////////////////////			SORT
 
 type SortParam struct {
-	asc     bool
-	name    string
-	_series series.Series
+	asc  bool
+	name string
 }
 
 func Asc(name string) SortParam {

@@ -6,7 +6,6 @@ import (
 	"math/rand"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/series"
@@ -33,80 +32,6 @@ func TestJoin_TwoKeysCompareValues(t *testing.T) {
 	if got := res.Records(true); !reflect.DeepEqual(got, want) {
 		t.Errorf("inner join: expected %v, got %v", want, got)
 	}
-}
-
-// joinKeyValues holds, for each key type, values picked so that adding,
-// shifting or truncating them makes different keys look equal.
-func joinKeyValues() map[string][]any {
-	t0 := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-	return map[string][]any{
-		"int64":   {int64(0), int64(1), int64(8192), int64(8193), int64(16384), int64(-8192)},
-		"int":     {0, 1, 8192, 8193, 16384, -8192},
-		"bool":    {false, true},
-		"string":  {"", "a", "b", "8192", "Na"},
-		"float64": {0.0, 1.0, math.Float64frombits(math.Float64bits(1) + 8192), -1.5, math.Inf(1)},
-		// The last one is 2^64 nanoseconds after t0, so both have the same
-		// UnixNano.
-		"time":     {t0, t0.Add(1), t0.Add(8192), time.Unix(t0.Unix()+18446744073, 709551616)},
-		"duration": {time.Duration(0), time.Duration(1), time.Duration(8192), time.Duration(-8192)},
-	}
-}
-
-// A key cell is an index into the values of its type; -1 is a null.
-func joinKeyColumn(kind string, values []any, cells []int, ctx *enchanter.Context) series.Series {
-	nulls := make([]bool, len(cells))
-	at := func(i int) any {
-		nulls[i] = cells[i] == -1
-		if nulls[i] {
-			return values[0]
-		}
-		return values[cells[i]]
-	}
-	switch kind {
-	case "int64":
-		data := make([]int64, len(cells))
-		for i := range cells {
-			data[i] = at(i).(int64)
-		}
-		return series.NewSeriesInt64(data, nulls, false, ctx)
-	case "int":
-		data := make([]int, len(cells))
-		for i := range cells {
-			data[i] = at(i).(int)
-		}
-		return series.NewSeriesInt(data, nulls, false, ctx)
-	case "bool":
-		data := make([]bool, len(cells))
-		for i := range cells {
-			data[i] = at(i).(bool)
-		}
-		return series.NewSeriesBool(data, nulls, false, ctx)
-	case "string":
-		data := make([]string, len(cells))
-		for i := range cells {
-			data[i] = at(i).(string)
-		}
-		return series.NewSeriesString(data, nulls, false, ctx)
-	case "float64":
-		data := make([]float64, len(cells))
-		for i := range cells {
-			data[i] = at(i).(float64)
-		}
-		return series.NewSeriesFloat64(data, nulls, false, ctx)
-	case "time":
-		data := make([]time.Time, len(cells))
-		for i := range cells {
-			data[i] = at(i).(time.Time)
-		}
-		return series.NewSeriesTime(data, nulls, false, ctx)
-	case "duration":
-		data := make([]time.Duration, len(cells))
-		for i := range cells {
-			data[i] = at(i).(time.Duration)
-		}
-		return series.NewSeriesDuration(data, nulls, false, ctx)
-	}
-	panic("unknown key type " + kind)
 }
 
 // joinByNestedLoop is the join contract written out: which left row (a)
@@ -143,8 +68,8 @@ func joinByNestedLoop(how JoinType, left, right [][]int) (a, b []int) {
 // Every join type, on one to three keys of any type, returns the rows a
 // nested loop over both frames finds, in the documented order.
 func TestJoin_AgreesWithNestedLoop(t *testing.T) {
-	values := joinKeyValues()
-	kinds := []string{"int64", "int", "bool", "string", "float64", "time", "duration"}
+	values := keyValues()
+	kinds := keyKinds
 	rng := rand.New(rand.NewSource(1))
 
 	rowNumbers := func(n int) []int64 {
@@ -184,7 +109,7 @@ func TestJoin_AgreesWithNestedLoop(t *testing.T) {
 					cells[i] = rng.Intn(len(values[kind])+1) - 1
 					rows[i] = append(rows[i], cells[i])
 				}
-				return joinKeyColumn(kind, values[kind], cells, ctx)
+				return keyColumn(kind, values[kind], cells, ctx)
 			}
 			left = left.AddSeries(on[k], column(leftKeys))
 			right = right.AddSeries(on[k], column(rightKeys))

@@ -1,9 +1,10 @@
 package dataframe
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/caerbannogwhite/enchanter"
@@ -19,7 +20,6 @@ type DataFrame struct {
 	names        []string
 	series       []series.Series
 	groupByNames []string
-	sortParams   []SortParam
 	ctx          *enchanter.Context
 }
 
@@ -781,32 +781,10 @@ func (df DataFrame) Len() int {
 	return df.series[0].Len()
 }
 
-// seriesSorter is the sorting surface the dataframe needs from a series.
-// Every concrete series type implements these methods; they are not part
-// of the public Series interface.
-type seriesSorter interface {
-	Less(i, j int) bool
-	Equal(i, j int) bool
-	Swap(i, j int)
-}
-
-func (df DataFrame) Less(i, j int) bool {
-	for _, param := range df.sortParams {
-		s := param._series.(seriesSorter)
-		if !s.Equal(i, j) {
-			return (param.asc && s.Less(i, j)) || (!param.asc && s.Less(j, i))
-		}
-	}
-
-	return false
-}
-
-func (df DataFrame) Swap(i, j int) {
-	for _, series := range df.series {
-		series.(seriesSorter).Swap(i, j)
-	}
-}
-
+// OrderBy returns a new frame with the rows sorted by the given columns: by
+// the first one, then by the next one where the first is equal, and so on.
+// Rows that are equal in every column keep their order. In ascending order the
+// values come first, then NaN, then the nulls. Descending order is the reverse.
 func (df DataFrame) OrderBy(params ...SortParam) DataFrame {
 	if df.err != nil {
 		return df
@@ -819,26 +797,41 @@ func (df DataFrame) OrderBy(params ...SortParam) DataFrame {
 
 	// CHECK: params must have unique names and names must be valid
 	paramNames := make(map[string]bool)
-	for i, param := range params {
+	compare := make([]func(i, j int) int, len(params))
+	for k, param := range params {
 		if paramNames[param.name] {
 			df.err = fmt.Errorf("DataFrame.OrderBy: series names must be unique")
 			return df
 		}
 		paramNames[param.name] = true
 
-		if series := df.seriesByName(param.name); series != nil {
-			params[i]._series = series
-		} else {
+		series := df.seriesByName(param.name)
+		if series == nil {
 			df.err = fmt.Errorf("DataFrame.OrderBy: series \"%s\" not found", param.name)
 			return df
 		}
+		compare[k] = rowComparer(series)
 	}
 
-	df.sortParams = params
-	sort.Sort(df)
-	df.sortParams = nil
+	// Sort the row numbers and gather the rows. The columns are shared with
+	// other frames, so they cannot be sorted in place.
+	order := make([]int, df.NRows())
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(i, j int) int {
+		for k, param := range params {
+			if c := compare[k](i, j); c != 0 {
+				if param.asc {
+					return c
+				}
+				return -c
+			}
+		}
+		return cmp.Compare(i, j)
+	})
 
-	return df
+	return df.takeIndices(order)
 }
 
 ////////////////////////			SUMMARY

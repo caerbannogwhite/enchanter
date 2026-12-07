@@ -3,7 +3,7 @@ package dataframe
 import (
 	"math"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -637,76 +637,19 @@ func sortGroupOrder(keyCols []series.Series, reps []int) []int {
 	if len(keyCols) == 0 {
 		return order
 	}
-	sort.SliceStable(order, func(i, j int) bool {
-		ri, rj := reps[order[i]], reps[order[j]]
-		for _, col := range keyCols {
-			if c := compareKeyCells(col, ri, rj); c != 0 {
-				return c < 0
+	compare := make([]func(i, j int) int, len(keyCols))
+	for k, col := range keyCols {
+		compare[k] = rowComparer(col)
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		for _, c := range compare {
+			if r := c(reps[a], reps[b]); r != 0 {
+				return r
 			}
 		}
-		return false
+		return 0
 	})
 	return order
-}
-
-// compareKeyCells compares the cells of col at rows ra and rb, returning -1, 0
-// or +1. A null cell sorts after any non-null cell (nulls last); two nulls are
-// equal. The type switch covers the same key types the group-key coder supports.
-func compareKeyCells(col series.Series, ra, rb int) int {
-	na, nb := col.IsNull(ra), col.IsNull(rb)
-	if na || nb {
-		switch {
-		case na && nb:
-			return 0
-		case na:
-			return 1 // a is null -> sorts after b
-		default:
-			return -1 // b is null -> a sorts before
-		}
-	}
-
-	switch c := col.(type) {
-	case series.Bools:
-		return compareBool(c.Bools()[ra], c.Bools()[rb])
-	case series.Ints:
-		return cmpOrdered(c.Ints()[ra], c.Ints()[rb])
-	case series.Int64s:
-		return cmpOrdered(c.Int64s()[ra], c.Int64s()[rb])
-	case series.Float64s:
-		return cmpOrdered(c.Float64s()[ra], c.Float64s()[rb])
-	case series.Strings:
-		return cmpOrdered(*c.Interned()[ra], *c.Interned()[rb])
-	case series.Times:
-		return cmpOrdered(c.Times()[ra].UnixNano(), c.Times()[rb].UnixNano())
-	case series.Durations:
-		return cmpOrdered(int64(c.Durations()[ra]), int64(c.Durations()[rb]))
-	default:
-		return cmpOrdered(col.GetAsString(ra), col.GetAsString(rb))
-	}
-}
-
-// cmpOrdered is a three-way comparison for the ordered key cell types.
-func cmpOrdered[T int | int64 | float64 | string](a, b T) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	default:
-		return 0
-	}
-}
-
-// compareBool orders false before true.
-func compareBool(a, b bool) int {
-	switch {
-	case a == b:
-		return 0
-	case !a:
-		return -1
-	default:
-		return 1
-	}
 }
 
 // appendKeyColumns emits one key column per keyCol, one value per group taken
