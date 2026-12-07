@@ -99,6 +99,11 @@ func (df DataFrame) AddSeries(name string, s series.Series) DataFrame {
 		return df
 	}
 
+	if s == nil {
+		df.err = fmt.Errorf("DataFrame.AddSeries: the series is nil")
+		return df
+	}
+
 	if s, ok := s.(series.Errors); ok {
 		df.err = fmt.Errorf("DataFrame.AddSeries: %w", s.Err())
 		return df
@@ -257,6 +262,11 @@ func (df DataFrame) AddSeriesFromDurations(name string, data []time.Duration, nu
 // column is not copied: the frame and the caller share its storage.
 func (df DataFrame) Replace(name string, s series.Series) DataFrame {
 	if df.err != nil {
+		return df
+	}
+
+	if s == nil {
+		df.err = fmt.Errorf("DataFrame.Replace: the series is nil")
 		return df
 	}
 

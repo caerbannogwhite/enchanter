@@ -63,3 +63,17 @@ func TestJoin_TextKeysFromAnotherContext(t *testing.T) {
 		}
 	}
 }
+
+// A nil series is an error. It was a crash, or an empty frame took it and the crash came
+// later.
+func TestFrames_NilSeries(t *testing.T) {
+	ctx := enchanter.NewContext()
+	for _, df := range []DataFrame{NewDataFrame(ctx), NewDataFrame(ctx).AddSeriesFromInts("a", []int{1, 2}, nil, false)} {
+		if got := df.AddSeries("b", nil); got.Err() == nil || got.NCols() != df.NCols() {
+			t.Errorf("AddSeries to %d columns: expected an error, got %d columns, %v", df.NCols(), got.NCols(), got.Err())
+		}
+	}
+	if got := NewDataFrame(ctx).AddSeriesFromInts("a", []int{1, 2}, nil, false).Replace("a", nil); got.Err() == nil {
+		t.Error("Replace: expected an error")
+	}
+}
