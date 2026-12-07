@@ -35,3 +35,50 @@ func Test_Filter_NullInTheMask(t *testing.T) {
 		t.Errorf("the mask changed: expected %v, got %v", want, got)
 	}
 }
+
+// A mask of type NA is a condition that is null everywhere, such as a comparison
+// with a column of type NA. It drops every element.
+func Test_Filter_NAMask(t *testing.T) {
+	for name, newSource := range newSources() {
+		s := newSource()
+		if got := s.Filter(NewSeriesNA(4, ctx)); got.Err() != nil || got.Len() != 0 || got.Type() != s.Type() {
+			t.Errorf("%s: expected no elements of type %s, got %v of type %s, error %v", name, s.Type(), got.DataAsString(), got.Type(), got.Err())
+		}
+	}
+}
+
+// A mask needs one element for each element of the series.
+func Test_Filter_MaskOfTheWrongLength(t *testing.T) {
+	for name, newSource := range newSources() {
+		for _, n := range []int{0, 3, 5} {
+			for how, mask := range map[string]any{
+				"[]bool": make([]bool, n),
+				"Bools":  NewSeriesBool(make([]bool, n), nil, true, ctx),
+				"NAs":    NewSeriesNA(n, ctx),
+			} {
+				if got := newSource().Filter(mask); got.Err() == nil {
+					t.Errorf("%s, 4 elements and a %s of %d: expected an error, got %v", name, how, n, got.DataAsString())
+				}
+			}
+		}
+	}
+}
+
+// A mask of ints has the positions to take. A null is no position, whatever
+// value is stored under it.
+func Test_Filter_NullPosition(t *testing.T) {
+	for name, newSource := range newSources() {
+		s := newSource()
+		for _, stored := range []int{0, 99} {
+			mask := NewSeriesInt([]int{3, stored, 2}, []bool{false, true, false}, true, ctx)
+			want := []string{s.GetAsString(3), s.GetAsString(2)}
+			if got := s.Filter(mask); got.Err() != nil || !reflect.DeepEqual(got.DataAsString(), want) {
+				t.Errorf("%s, %d stored under the null: expected %v, got %v, error %v", name, stored, want, got.DataAsString(), got.Err())
+			}
+		}
+		want := []string{s.GetAsString(3), s.GetAsString(2)}
+		if got := s.Filter(NewSeriesInt([]int{3, 2}, nil, true, ctx)); got.Err() != nil || !reflect.DeepEqual(got.DataAsString(), want) {
+			t.Errorf("%s: expected %v, got %v, error %v", name, want, got.DataAsString(), got.Err())
+		}
+	}
+}

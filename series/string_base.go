@@ -321,8 +321,10 @@ func (s Strings) Filter(mask any) Series {
 	switch mask := mask.(type) {
 	case Bools:
 		return s.filterBoolSlice(mask.selection())
+	case NAs:
+		return s.filterBoolSlice(mask.selection())
 	case Ints:
-		return s.filterIntSlice(mask.data, true)
+		return s.filterIntSlice(mask.positions(), true)
 	case []bool:
 		return s.filterBoolSlice(mask)
 	case []int:

@@ -79,7 +79,8 @@ type Series interface {
 	// Get the element at index i as a string.
 	GetAsString(i int) string
 	// Set sets the element at index i, in place. nil makes it null, and so does
-	// a nullable value that is not valid.
+	// a nullable value that is not valid. An NAs series cannot hold a value.
+	// Set then returns a new series that has the type of the value.
 	Set(i int, v any) Series
 	// Slice returns the elements in the half-open interval [start, end).
 	Slice(start, end int) Series
@@ -113,10 +114,11 @@ type Series interface {
 
 	// Series operations.
 
-	// Filter returns the elements selected by the mask. The mask is a bool
+	// Filter returns the elements selected by the mask. The mask is a Bools
 	// series or a slice of bools with one element for each element of the
-	// series, or a slice of ints with the positions to take. A null in a
-	// bool series drops the element.
+	// series, or an Ints series or a slice of ints with the positions to take.
+	// A null in the mask selects nothing. An NAs series counts as bools that
+	// are all null.
 	Filter(mask any) Series
 
 	// Apply the given function to each element of the series.

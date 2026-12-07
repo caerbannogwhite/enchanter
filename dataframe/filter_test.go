@@ -42,3 +42,22 @@ func TestFilter_NullConditionDropsTheRow(t *testing.T) {
 		}
 	}
 }
+
+// A comparison with a column of type NA is null in every row, so no row is left.
+func TestFilter_ConditionOnNAColumn(t *testing.T) {
+	ctx := enchanter.NewContext()
+	df := NewDataFrame(ctx).
+		AddSeriesFromInt64s("id", []int64{1, 2}, nil, false).
+		AddSeries("note", series.NewSeriesNA(2, ctx))
+
+	res := df.Filter(df.Col("note").Eq("x"))
+	if res.Err() != nil {
+		t.Fatal(res.Err())
+	}
+	if want, got := [][]string{{"id", "note"}}, res.Records(true); !reflect.DeepEqual(got, want) {
+		t.Errorf("expected %v, got %v", want, got)
+	}
+	if res := df.Filter(series.NewSeriesNA(3, ctx)); res.Err() == nil {
+		t.Error("a mask of 3 elements for 2 rows must be an error")
+	}
+}

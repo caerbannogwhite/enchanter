@@ -242,6 +242,21 @@ func (s Ints) Cast(t meta.BaseType) Series {
 	}
 }
 
+// positions returns the positions a filter takes. A null is no position: the
+// value stored under it means nothing.
+func (s Ints) positions() []int {
+	if !s.HasNull() {
+		return s.data
+	}
+	positions := make([]int, 0, len(s.data))
+	for i, v := range s.data {
+		if !s.IsNull(i) {
+			positions = append(positions, v)
+		}
+	}
+	return positions
+}
+
 ////////////////////////			GROUPING OPERATIONS
 
 // A SeriesIntPartition is a partition of a Ints.

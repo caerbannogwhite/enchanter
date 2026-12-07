@@ -1,6 +1,7 @@
 package series
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -89,7 +90,7 @@ func Test_Set_NullPastTheEnd(t *testing.T) {
 	for name, newSource := range newSources() {
 		s := newSource()
 		if name == "NAs" {
-			continue // Set has no effect on it
+			continue // it has no null mask to write to
 		}
 		before := s.NullCount()
 		func() {
@@ -116,5 +117,29 @@ func Test_Set_AnotherTypePastTheEnd(t *testing.T) {
 		if res := s.Set(s.Len()+1, struct{}{}); res.Err() == nil {
 			t.Errorf("%s: expected an error about the type, got %v", name, res)
 		}
+	}
+}
+
+// A series of type NA has no room for a value. Set returns a series of the type
+// of the value, where the other elements are null.
+func Test_Set_OnNAs(t *testing.T) {
+	for name, kind := range appendKinds() {
+		for how, v := range map[string]any{"value": kind.value(7), "nullable": kind.nullable(7, false)} {
+			res := NewSeriesNA(3, ctx).Set(1, v)
+			want := []string{NA_TEXT, kind.series([]int{7}, nil).GetAsString(0), NA_TEXT}
+			if res.Err() != nil || res.Type() != kind.empty().Type() || !reflect.DeepEqual(res.DataAsString(), want) {
+				t.Errorf("%s, %s: expected %v, got %v of type %s, error %v", name, how, want, res.DataAsString(), res.Type(), res.Err())
+			}
+		}
+	}
+
+	if res := NewSeriesNA(3, ctx).Set(1, nil); res.Err() != nil || res.Len() != 3 || res.NullCount() != 3 {
+		t.Errorf("nil: expected 3 nulls, got %v, error %v", res.DataAsString(), res.Err())
+	}
+	if res := NewSeriesNA(3, ctx).Set(1, struct{}{}); res.Err() == nil {
+		t.Errorf("a value of no series type must be an error, got %v", res.DataAsString())
+	}
+	if res := NewSeriesNA(3, ctx).Group().Set(1, 7); res.Err() == nil {
+		t.Errorf("a grouped series must be an error, got %v", res.DataAsString())
 	}
 }

@@ -455,6 +455,11 @@ func (df DataFrame) Filter(mask any) DataFrame {
 		return df
 	}
 
+	// The condition is null in every row.
+	if na, ok := mask.(series.NAs); ok {
+		mask = make([]bool, na.Len())
+	}
+
 	var maskSeries series.Bools
 	if _, ok := mask.(series.Bools); ok {
 		maskSeries = mask.(series.Bools)

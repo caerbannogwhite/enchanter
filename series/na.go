@@ -107,9 +107,20 @@ func (s NAs) GetAsString(i int) string {
 	return enchanter.NA_TEXT
 }
 
-// Set the element at index i.
+// Set returns a series with the type of the value, where the other elements are
+// null. The series itself has no room for a value and does not change.
 func (s NAs) Set(i int, v any) Series {
-	return s
+	if s.partition != nil {
+		return Errors{"NAs.Set: cannot set values on a grouped series"}
+	}
+	if v == nil {
+		return s
+	}
+	t, ok := typeFor(v)
+	if !ok {
+		return Errors{fmt.Sprintf("NAs.Set: invalid type %T", v)}
+	}
+	return s.Cast(t).Set(i, v)
 }
 
 // Slice returns the elements in the half-open interval [start, end).
@@ -138,7 +149,6 @@ func (s NAs) Append(v any) Series {
 		return Errors{"NAs.Append: cannot append values to a grouped series"}
 	}
 
-	var t meta.BaseType
 	switch v := v.(type) {
 	case nil:
 		s.size++
@@ -146,17 +156,6 @@ func (s NAs) Append(v any) Series {
 	case NAs:
 		s.size += v.size
 		return s
-
-	case bool, []bool, enchanter.NullableBool, []enchanter.NullableBool, Bools:
-		t = meta.BoolType
-	case int, []int, enchanter.NullableInt, []enchanter.NullableInt, Ints:
-		t = meta.IntType
-	case int64, []int64, enchanter.NullableInt64, []enchanter.NullableInt64, Int64s:
-		t = meta.Int64Type
-	case float64, []float64, enchanter.NullableFloat64, []enchanter.NullableFloat64, Float64s:
-		t = meta.Float64Type
-	case string, []string, Strings:
-		t = meta.StringType
 	case enchanter.NullableString:
 		return s.Append([]enchanter.NullableString{v})
 	case []enchanter.NullableString:
@@ -167,14 +166,35 @@ func (s NAs) Append(v any) Series {
 			data[i], nulls[i] = e.Value, !e.Valid
 		}
 		return s.Append(NewSeriesString(data, nulls, false, s.ctx))
-	case time.Time, []time.Time, enchanter.NullableTime, []enchanter.NullableTime, Times:
-		t = meta.TimeType
-	case time.Duration, []time.Duration, enchanter.NullableDuration, []enchanter.NullableDuration, Durations:
-		t = meta.DurationType
-	default:
+	}
+
+	t, ok := typeFor(v)
+	if !ok {
 		return Errors{fmt.Sprintf("NAs.Append: invalid type %T", v)}
 	}
 	return s.Cast(t).Append(v)
+}
+
+// typeFor returns the type of the series that holds v: a value, a slice of
+// values, a nullable value, a slice of nullable values or a series.
+func typeFor(v any) (t meta.BaseType, ok bool) {
+	switch v.(type) {
+	case bool, []bool, enchanter.NullableBool, []enchanter.NullableBool, Bools:
+		return meta.BoolType, true
+	case int, []int, enchanter.NullableInt, []enchanter.NullableInt, Ints:
+		return meta.IntType, true
+	case int64, []int64, enchanter.NullableInt64, []enchanter.NullableInt64, Int64s:
+		return meta.Int64Type, true
+	case float64, []float64, enchanter.NullableFloat64, []enchanter.NullableFloat64, Float64s:
+		return meta.Float64Type, true
+	case string, []string, enchanter.NullableString, []enchanter.NullableString, Strings:
+		return meta.StringType, true
+	case time.Time, []time.Time, enchanter.NullableTime, []enchanter.NullableTime, Times:
+		return meta.TimeType, true
+	case time.Duration, []time.Duration, enchanter.NullableDuration, []enchanter.NullableDuration, Durations:
+		return meta.DurationType, true
+	}
+	return meta.ErrorType, false
 }
 
 // All-data accessors.
@@ -299,6 +319,10 @@ func (s NAs) Filter(mask any) Series {
 	switch mask := mask.(type) {
 	case Bools:
 		return s.filterBoolSlice(mask.selection())
+	case NAs:
+		return s.filterBoolSlice(mask.selection())
+	case Ints:
+		return s.filterIntSlice(mask.positions(), true)
 	case []bool:
 		return s.filterBoolSlice(mask)
 	case []int:
@@ -308,7 +332,17 @@ func (s NAs) Filter(mask any) Series {
 	}
 }
 
+// selection returns the elements a filter keeps, which are none: a null drops
+// the element.
+func (s NAs) selection() []bool {
+	return make([]bool, s.size)
+}
+
 func (s NAs) filterBoolSlice(mask []bool) Series {
+	if len(mask) != s.size {
+		return Errors{fmt.Sprintf("NAs.Filter: mask length (%d) does not match series length (%d)", len(mask), s.size)}
+	}
+
 	elementCount := 0
 	for _, v := range mask {
 		if v {
