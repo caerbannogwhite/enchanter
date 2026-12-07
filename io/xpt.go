@@ -125,6 +125,11 @@ func (r *XptReader) Read() *IoData {
 	}
 }
 
+// XptWriter writes a SAS transport file.
+//
+// Booleans are written as 0 and 1, and durations as a number of seconds. The
+// format keeps the first 8 bytes of a column name, so columns that are equal in
+// these are an error. Times are not supported.
 type XptWriter struct {
 	version   XptVersionType
 	byteOrder binary.ByteOrder
@@ -168,7 +173,9 @@ func (w *XptWriter) SetIoData(ioData *IoData) *XptWriter {
 	return w
 }
 
-func (w *XptWriter) Write() error {
+// Write writes the data. The content is built in memory first, so a file is not
+// replaced when the data does not fit the format.
+func (w *XptWriter) Write() (err error) {
 	if w.ioData == nil {
 		return fmt.Errorf("XptWriter: no ioData specified")
 	}
@@ -177,12 +184,29 @@ func (w *XptWriter) Write() error {
 		return w.ioData.Error
 	}
 
+	var content bytes.Buffer
+	switch w.version {
+	case XPT_VERSION_5, XPT_VERSION_6:
+		err = w.writeXptV56()
+	case XPT_VERSION_8, XPT_VERSION_9:
+		err = w.writeXptV89(&content)
+	default:
+		err = fmt.Errorf("XptWriter: unknown SAS version '%d'", w.version)
+	}
+	if err != nil {
+		return err
+	}
+
 	if w.path != "" {
-		file, err := os.Create(w.path)
-		if err != nil {
-			return fmt.Errorf("XptWriter: %w", err)
+		file, openErr := os.Create(w.path)
+		if openErr != nil {
+			return fmt.Errorf("XptWriter: %w", openErr)
 		}
-		defer file.Close()
+		defer func() {
+			if cerr := file.Close(); err == nil {
+				err = cerr
+			}
+		}()
 		w.writer = file
 	}
 
@@ -190,14 +214,8 @@ func (w *XptWriter) Write() error {
 		return fmt.Errorf("XptWriter: no writer specified")
 	}
 
-	switch w.version {
-	case XPT_VERSION_5, XPT_VERSION_6:
-		return w.writeXptV56()
-	case XPT_VERSION_8, XPT_VERSION_9:
-		return w.writeXptV89()
-	default:
-		return fmt.Errorf("XptWriter: unknown SAS version '%d'", w.version)
-	}
+	_, err = content.WriteTo(w.writer)
+	return err
 }
 
 const (
@@ -1239,8 +1257,14 @@ func (r *XptReader) readXptV89() *IoData {
 	}
 }
 
+// padRight adds spaces to s up to a length in bytes. The width of a fmt verb
+// counts characters instead.
+func padRight(s string, length int) string {
+	return s + strings.Repeat(" ", max(0, length-len(s)))
+}
+
 // This functions writes a SAS XPT file (versions 8/9).
-func (w *XptWriter) writeXptV89() error {
+func (w *XptWriter) writeXptV89(out io.Writer) error {
 
 	const xptV89Template = "" +
 		"HEADER RECORD*******LIBRARY HEADER RECORD!!!!!!!000000000000000000000000000000  " +
@@ -1269,7 +1293,7 @@ func (w *XptWriter) writeXptV89() error {
 		return err
 	}
 
-	err = tmpl.Execute(w.writer, xptV89TemplateData{
+	err = tmpl.Execute(out, xptV89TemplateData{
 		SasLibVersion:     "9.4     ",
 		SasDataVersion:    "9.4     ",
 		SasOs:             "X64_10HO",
@@ -1283,6 +1307,7 @@ func (w *XptWriter) writeXptV89() error {
 
 	offset := 0
 	stringVarLengths := make([]int, w.ioData.NCols())
+	names := map[string]string{} // from the name in the file to the full name
 
 	var _series series.Series
 	for i := 0; i < w.ioData.NCols(); i++ {
@@ -1319,6 +1344,11 @@ func (w *XptWriter) writeXptV89() error {
 				}
 			}
 
+			if stringVarLengths[i] > math.MaxInt16 {
+				return fmt.Errorf("writeXPTv89: column '%s': a text of %d bytes, the format allows %d",
+					w.ioData.SeriesMeta[i].Name, stringVarLengths[i], math.MaxInt16)
+			}
+
 			namestr.ntype = 2
 			namestr.nlng = int16(stringVarLengths[i])
 			offset += stringVarLengths[i]
@@ -1339,10 +1369,16 @@ func (w *XptWriter) writeXptV89() error {
 		}
 
 		namestr.nvar0 = int16(i + 1)
-		copy(namestr.nname[:], []byte(fmt.Sprintf("%-8s", w.ioData.SeriesMeta[i].Name)[0:8])) // TODO: check if are repeated names
+		name := padRight(w.ioData.SeriesMeta[i].Name, 8)[:8]
+		if other, ok := names[name]; ok {
+			return fmt.Errorf("writeXPTv89: the columns '%s' and '%s' have the same first 8 bytes, which is all the format keeps",
+				other, w.ioData.SeriesMeta[i].Name)
+		}
+		names[name] = w.ioData.SeriesMeta[i].Name
+		copy(namestr.nname[:], name)
 		// copy(namestr.nlabel[:], []byte(df.NameAt(i))[0:40]) // TODO: add labels to writer
 
-		_, err = w.writer.Write(namestr.ToBinary(w.byteOrder))
+		_, err = out.Write(namestr.ToBinary(w.byteOrder))
 		if err != nil {
 			return err
 		}
@@ -1350,13 +1386,13 @@ func (w *XptWriter) writeXptV89() error {
 
 	// add padding
 	if p := ((140 * w.ioData.NCols()) % 80); p != 0 {
-		_, err = w.writer.Write(bytes.Repeat([]byte{0x20}, 80-p))
+		_, err = out.Write(bytes.Repeat([]byte{0x20}, 80-p))
 		if err != nil {
 			return err
 		}
 	}
 
-	_, err = w.writer.Write([]byte(xptV89ObsHeader))
+	_, err = out.Write([]byte(xptV89ObsHeader))
 	if err != nil {
 		return err
 	}
@@ -1369,7 +1405,7 @@ func (w *XptWriter) writeXptV89() error {
 			switch _series.(type) {
 
 			// Numeric types
-			case series.Bools, series.Ints, series.Int64s, series.Float64s:
+			case series.Bools, series.Ints, series.Int64s, series.Float64s, series.Durations:
 				var val float64
 				if _series.IsNull(i) {
 					val = math.NaN()
@@ -1387,7 +1423,7 @@ func (w *XptWriter) writeXptV89() error {
 					case series.Float64s:
 						val = s.Get(i).(float64)
 					case series.Durations:
-						val = float64(s.Get(i).(time.Duration))
+						val = s.Get(i).(time.Duration).Seconds()
 					}
 				}
 
@@ -1397,7 +1433,7 @@ func (w *XptWriter) writeXptV89() error {
 					return err
 				}
 
-				_, err = w.writer.Write([]byte(*sf))
+				_, err = out.Write([]byte(*sf))
 				if err != nil {
 					return err
 				}
@@ -1411,7 +1447,7 @@ func (w *XptWriter) writeXptV89() error {
 					val = _series.Get(i).(string)
 				}
 
-				_, err = w.writer.Write([]byte(fmt.Sprintf("%-*s", stringVarLengths[j], val)))
+				_, err = out.Write([]byte(padRight(val, stringVarLengths[j])))
 				if err != nil {
 					return err
 				}
@@ -1426,7 +1462,7 @@ func (w *XptWriter) writeXptV89() error {
 
 	// add padding
 	if p := (offset % 80); p != 0 {
-		_, err = w.writer.Write(bytes.Repeat([]byte{0x20}, 80-p))
+		_, err = out.Write(bytes.Repeat([]byte{0x20}, 80-p))
 		if err != nil {
 			return err
 		}
