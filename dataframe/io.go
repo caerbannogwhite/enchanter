@@ -348,6 +348,9 @@ func (r *Sas7bdatReader) Read() DataFrame {
 
 // XptWriter writes XPT data from a DataFrame. Create one with WriteXpt,
 // configure it with the Set methods, then call Write.
+//
+// The file has the layout of the versions 5 and 6, also after SetVersion. It
+// has 8 bytes for the name of a column. A longer name is cut.
 type XptWriter struct {
 	writer *encio.XptWriter
 }

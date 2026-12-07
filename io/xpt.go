@@ -13,6 +13,7 @@ import (
 	"strings"
 	"text/template"
 	"time"
+	"unicode/utf8"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/series"
@@ -135,11 +136,15 @@ func (r *XptReader) Read() *IoData {
 	return iod
 }
 
-// XptWriter writes a SAS transport file.
+// XptWriter writes a SAS transport file. The file has the layout of the versions 5 and 6,
+// which other programs and all versions of SAS can read. SetVersion does not change it.
 //
-// Booleans are written as 0 and 1, and durations as a number of seconds. The
-// format keeps the first 8 bytes of a column name, so columns that are equal in
-// these are an error. Times are not supported.
+// Booleans are written as 0 and 1, and durations as a number of seconds. A null in a text
+// column is written as an empty text. SAS fills every text with spaces, so spaces at the
+// end of a text are lost. Times are not supported.
+//
+// The format has 8 bytes for a name. A longer name is cut after the last character that
+// fits. Columns that have the same name then are an error.
 type XptWriter struct {
 	version   XptVersionType
 	byteOrder binary.ByteOrder
@@ -194,18 +199,15 @@ func (w *XptWriter) Write() error {
 		return w.ioData.Error
 	}
 
-	var content bytes.Buffer
-	var err error
 	switch w.version {
-	case XPT_VERSION_5, XPT_VERSION_6:
-		err = fmt.Errorf("writeXPTv56: not implemented")
-	case XPT_VERSION_8, XPT_VERSION_9:
-		err = w.writeXptV89(&content)
+	case XPT_VERSION_5, XPT_VERSION_6, XPT_VERSION_8, XPT_VERSION_9:
 	default:
-		err = fmt.Errorf("XptWriter: unknown SAS version '%d'", w.version)
+		return fmt.Errorf("XptWriter: unknown SAS version '%d'", w.version)
 	}
-	if err != nil {
-		return err
+
+	var content bytes.Buffer
+	if err := w.writeXpt(&content); err != nil {
+		return fmt.Errorf("XptWriter: %w", err)
 	}
 
 	return writeOutput("XptWriter", w.path, w.writer, func(out io.Writer) error {
@@ -719,10 +721,76 @@ func padRight(s string, length int) string {
 	return s + strings.Repeat(" ", max(0, length-len(s)))
 }
 
-// This functions writes a SAS XPT file (versions 8/9).
-func (w *XptWriter) writeXptV89(out io.Writer) error {
+// xptName returns the part of a name that fits into 8 bytes. It does not end inside a
+// character.
+func xptName(name string) string {
+	if len(name) <= 8 {
+		return name
+	}
+	end := 8
+	for end > 0 && !utf8.RuneStart(name[end]) {
+		end--
+	}
+	return name[:end]
+}
 
-	const xptV89Template = "" +
+// xptLengths returns the number of bytes for each column in a row.
+func xptLengths(ioData *IoData) ([]int, error) {
+	lengths := make([]int, ioData.NCols())
+	rowLen := 0
+	lastRow := ioData.NRows() - 1
+	lastRowIsBlank := lastRow >= 0 && len(lengths) > 0
+
+	for j, s := range ioData.Series {
+		switch s := s.(type) {
+		case series.Bools, series.Ints, series.Int64s, series.Float64s, series.Durations:
+			lengths[j] = 8
+			lastRowIsBlank = false
+
+		case series.Strings:
+			lengths[j] = 1 // SAS has no text without bytes
+			for i, text := range s.Interned() {
+				if s.IsNull(i) {
+					continue
+				}
+				lengths[j] = max(lengths[j], len(*text))
+				if i == lastRow && strings.Trim(*text, " ") != "" {
+					lastRowIsBlank = false
+				}
+			}
+			if lengths[j] > math.MaxInt16 {
+				return nil, fmt.Errorf("column '%s': a text of %d bytes, the format allows %d", ioData.nameAt(j), lengths[j], math.MaxInt16)
+			}
+
+		// TODO: implement times
+
+		default:
+			return nil, fmt.Errorf("column '%s': the type %s is not supported", ioData.nameAt(j), s.Type())
+		}
+		rowLen += lengths[j]
+	}
+
+	// The file does not have the number of rows. A reader takes a row of spaces at the
+	// end for the rest of the last record, unless a row is longer than a record.
+	if lastRowIsBlank && rowLen <= xptRecordSize {
+		lengths[len(lengths)-1] += xptRecordSize + 1 - rowLen
+	}
+	return lengths, nil
+}
+
+// writeXpt writes a SAS XPT file with the layout of the versions 5 and 6.
+func (w *XptWriter) writeXpt(out io.Writer) error {
+	// The header has four digits for the number of columns.
+	if w.ioData.NCols() > 9999 {
+		return fmt.Errorf("%d columns, the format allows 9999", w.ioData.NCols())
+	}
+
+	lengths, err := xptLengths(w.ioData)
+	if err != nil {
+		return err
+	}
+
+	const xptTemplate = "" +
 		"HEADER RECORD*******LIBRARY HEADER RECORD!!!!!!!000000000000000000000000000000  " +
 		"SAS     SAS     SASLIB  {{.SasLibVersion}}{{.SasOs}}                        {{.SasCreateDt}}" +
 		"{{.SasCreateDt}}                                                                " +
@@ -732,10 +800,10 @@ func (w *XptWriter) writeXptV89(out io.Writer) error {
 		"{{.SasCreateDt}}                                                                " +
 		"HEADER RECORD*******NAMESTR HEADER RECORD!!!!!!!{{.VarsN}}00000000000000000000  "
 
-	const xptV89ObsHeader = "" +
+	const xptObsHeader = "" +
 		"HEADER RECORD*******OBS     HEADER RECORD!!!!!!!000000000000000000000000000000  "
 
-	type xptV89TemplateData struct {
+	type xptTemplateData struct {
 		SasLibVersion     string
 		SasDataVersion    string
 		SasOs             string
@@ -744,12 +812,12 @@ func (w *XptWriter) writeXptV89(out io.Writer) error {
 		VarsN             string
 	}
 
-	tmpl, err := template.New("xptV89").Parse(xptV89Template)
+	tmpl, err := template.New("xpt").Parse(xptTemplate)
 	if err != nil {
 		return err
 	}
 
-	err = tmpl.Execute(out, xptV89TemplateData{
+	err = tmpl.Execute(out, xptTemplateData{
 		SasLibVersion:     "9.4     ",
 		SasDataVersion:    "9.4     ",
 		SasOs:             "X64_10HO",
@@ -762,75 +830,27 @@ func (w *XptWriter) writeXptV89(out io.Writer) error {
 	}
 
 	offset := 0
-	stringVarLengths := make([]int, w.ioData.NCols())
 	names := map[string]string{} // from the name in the file to the full name
 
 	var _series series.Series
 	for i := 0; i < w.ioData.NCols(); i++ {
-		_series = w.ioData.At(i)
-
 		namestr := NewNamestrV89()
 		namestr.npos = int32(offset)
-
-		switch s := _series.(type) {
-		case series.Bools:
-			namestr.ntype = 1
-			namestr.nlng = 8
-			offset += 8
-
-		case series.Ints:
-			namestr.ntype = 1
-			namestr.nlng = 8
-			offset += 8
-
-		case series.Int64s:
-			namestr.ntype = 1
-			namestr.nlng = 8
-			offset += 8
-
-		case series.Float64s:
-			namestr.ntype = 1
-			namestr.nlng = 8
-			offset += 8
-
-		case series.Strings:
-			for _, v := range s.Data().([]string) {
-				if len(v) > stringVarLengths[i] {
-					stringVarLengths[i] = len(v)
-				}
-			}
-
-			if stringVarLengths[i] > math.MaxInt16 {
-				return fmt.Errorf("writeXPTv89: column '%s': a text of %d bytes, the format allows %d",
-					w.ioData.SeriesMeta[i].Name, stringVarLengths[i], math.MaxInt16)
-			}
-
-			namestr.ntype = 2
-			namestr.nlng = int16(stringVarLengths[i])
-			offset += stringVarLengths[i]
-
-		// TODO: implement
-		// case preludiometa.TimeType:
-		// 	namestr.ntype = 2
-		// 	namestr.nlng = 0
-		// 	offset += 0
-
-		case series.Durations:
-			namestr.ntype = 1
-			namestr.nlng = 8
-			offset += 8
-
-		default:
-			return fmt.Errorf("writeXPTv89: invalid variable type '%v'", _series.Type())
-		}
-
 		namestr.nvar0 = int16(i + 1)
-		name := padRight(w.ioData.SeriesMeta[i].Name, 8)[:8]
-		if other, ok := names[name]; ok {
-			return fmt.Errorf("writeXPTv89: the columns '%s' and '%s' have the same first 8 bytes, which is all the format keeps",
-				other, w.ioData.SeriesMeta[i].Name)
+		namestr.nlng = int16(lengths[i])
+		offset += lengths[i]
+
+		namestr.ntype = 1
+		if _, ok := w.ioData.At(i).(series.Strings); ok {
+			namestr.ntype = 2
 		}
-		names[name] = w.ioData.SeriesMeta[i].Name
+
+		name := xptName(w.ioData.nameAt(i))
+		if other, ok := names[name]; ok {
+			return fmt.Errorf("the columns '%s' and '%s' have the same name in the file, '%s', because the format has 8 bytes for it",
+				other, w.ioData.nameAt(i), name)
+		}
+		names[name] = w.ioData.nameAt(i)
 		copy(namestr.nname[:], name)
 		// copy(namestr.nlabel[:], []byte(df.NameAt(i))[0:40]) // TODO: add labels to writer
 
@@ -848,7 +868,7 @@ func (w *XptWriter) writeXptV89(out io.Writer) error {
 		}
 	}
 
-	_, err = out.Write([]byte(xptV89ObsHeader))
+	_, err = out.Write([]byte(xptObsHeader))
 	if err != nil {
 		return err
 	}
@@ -889,7 +909,7 @@ func (w *XptWriter) writeXptV89(out io.Writer) error {
 				sf := NewSasFloat([]byte{})
 				err = sf.FromIeee(val, w.byteOrder)
 				if err != nil {
-					return err
+					return fmt.Errorf("column '%s', row %d: %v: %w", w.ioData.nameAt(j), i, val, err)
 				}
 
 				_, err = out.Write([]byte(*sf))
@@ -906,12 +926,12 @@ func (w *XptWriter) writeXptV89(out io.Writer) error {
 					val = _series.Get(i).(string)
 				}
 
-				_, err = out.Write([]byte(padRight(val, stringVarLengths[j])))
+				_, err = out.Write([]byte(padRight(val, lengths[j])))
 				if err != nil {
 					return err
 				}
 
-				offset += stringVarLengths[j]
+				offset += lengths[j]
 
 				// TODO: implement
 				// case Times:

@@ -80,7 +80,7 @@ documentation on [pkg.go.dev](https://pkg.go.dev/github.com/caerbannogwhite/ench
 | CSV                 |  ✅  |  ✅   | delimiter, header, type guessing         |
 | Parquet             |  ✅  |  ✅   | via Apache Arrow; types + nulls preserved |
 | Arrow IPC (Feather) |  ✅  |  ✅   |                                          |
-| XPT (SAS transport) |  ✅  |  ✅   | reads versions 5–9, writes 8 and 9       |
+| XPT (SAS transport) |  ✅  |  ✅   | reads versions 5–9, writes version 5     |
 | XLSX                |  ✅  |  ✅   |                                          |
 | JSON                |  ✅  |  ✅   | one object per column: `{"id": {"0": 1}}` |
 | HTML                |  —   |  ✅   | tables                                   |
