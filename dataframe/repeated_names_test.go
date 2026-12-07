@@ -2,6 +2,7 @@ package dataframe
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -45,6 +46,7 @@ func TestJoin_RepeatedNames(t *testing.T) {
 		{"k v v_x", "k v v_y", []string{"k"}, "k=1 v_x_x=20 v_x=30 v_y_y=200 v_y=300"},
 		{"k v v_y", "k v v_x", []string{"k"}, "k=1 v_x_x=20 v_y=30 v_y_y=200 v_x=300"},
 		{"k a a", "k a a", []string{"k"}, "k=1 a_x=20 a_x_x=30 a_y=200 a_y_y=300"},
+		{"k a a_x", "k a a_x", []string{"k"}, "k=1 a_x_x=20 a_x_x_x=30 a_y=200 a_x_y=300"},
 
 		// The first column with the name of the key is the key, the others are data.
 		{"k v k", "k w", []string{"k"}, "k=1 v=20 k_x=30 w=200"},
@@ -63,6 +65,31 @@ func TestJoin_RepeatedNames(t *testing.T) {
 			if strings.Join(got, " ") != c.want {
 				t.Errorf("[%s] and [%s], join %v:\nexpected %s\ngot      %s", c.left, c.right, how, c.want, strings.Join(got, " "))
 			}
+		}
+	}
+}
+
+// The search for a new name began again for each column. With 2000 equal names on both sides,
+// this took 5.7 GB.
+func TestJoin_ManyEqualNames(t *testing.T) {
+	ctx := enchanter.NewContext()
+	const n = 400
+	left, right := intFrame(ctx, 1, "k"+strings.Repeat(" v", n)), intFrame(ctx, 10, "k"+strings.Repeat(" v", n))
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	df := left.Join(JoinInner, right, "k")
+	runtime.ReadMemStats(&after)
+	if df.Err() != nil || df.NCols() != 1+2*n {
+		t.Fatalf("expected %d columns, got %d, %v", 1+2*n, df.NCols(), df.Err())
+	}
+	if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 5 {
+		t.Errorf("expected less than 5 MB, got %d", mb)
+	}
+	for i := 0; i < n; i++ {
+		x, y := "v"+strings.Repeat("_x", i+1), "v"+strings.Repeat("_y", i+1)
+		if names := df.Names(); names[1+i] != x || names[1+n+i] != y {
+			t.Fatalf("columns %d: expected %s and %s, got %s and %s", i, x, y, names[1+i], names[1+n+i])
 		}
 	}
 }

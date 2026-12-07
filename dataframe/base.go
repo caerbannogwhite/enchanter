@@ -695,15 +695,18 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 	}
 	added := map[string]bool{}
 	addRest := func(side DataFrame, indices []int, otherNames map[string]bool, suffix string) {
+		last := map[string]string{} // the last new name for each name
 		for i, name := range side.names {
 			if slices.Contains(on, name) && side.ColIndex(name) == i {
 				continue
 			}
 			if otherNames[name] {
-				for name += suffix; names[0][name] || names[1][name] || added[name]; {
-					name += suffix
+				newName := cmp.Or(last[name], name) + suffix
+				for names[0][newName] || names[1][newName] || added[newName] {
+					newName += suffix
 				}
-				added[name] = true
+				added[newName], last[name] = true, newName
+				name = newName
 			}
 			joined = joined.AddSeries(name, joinGather(side.series[i], indices))
 		}
