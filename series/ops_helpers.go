@@ -1,6 +1,39 @@
 package series
 
-import "github.com/caerbannogwhite/enchanter/utils"
+import (
+	"math/bits"
+
+	"github.com/caerbannogwhite/enchanter/utils"
+)
+
+// ownBits returns byte i of the null mask of n elements, without the bits behind
+// the last element. Those have no meaning here: a series that was extended from
+// this one can share the byte, and they are the nulls of its elements.
+func ownBits(mask []uint8, i, n int) uint8 {
+	if rest := n - i*8; rest < 8 {
+		return mask[i] & (1<<uint(rest) - 1)
+	}
+	return mask[i]
+}
+
+// hasNull reports whether one of the n elements is null.
+func hasNull(mask []uint8, n int) bool {
+	for i := range mask {
+		if ownBits(mask, i, n) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// countNulls returns how many of the n elements are null.
+func countNulls(mask []uint8, n int) int {
+	count := 0
+	for i := range mask {
+		count += bits.OnesCount8(ownBits(mask, i, n))
+	}
+	return count
+}
 
 // binaryNullMask builds the null mask of a binary element-wise operation and
 // reports whether the result is nullable.
@@ -34,7 +67,7 @@ func binaryNullMask(aNullable bool, aMask []uint8, aScalar bool, bNullable bool,
 
 	case aNullable:
 		if aScalar {
-			return utils.BinVecInit(size, aMask[0] == 1), true
+			return utils.BinVecInit(size, aMask[0]&1 == 1), true
 		}
 		mask := utils.BinVecInit(size, false)
 		copy(mask, aMask)
@@ -42,7 +75,7 @@ func binaryNullMask(aNullable bool, aMask []uint8, aScalar bool, bNullable bool,
 
 	case bNullable:
 		if bScalar {
-			return utils.BinVecInit(size, bMask[0] == 1), true
+			return utils.BinVecInit(size, bMask[0]&1 == 1), true
 		}
 		mask := utils.BinVecInit(size, false)
 		copy(mask, bMask)
@@ -79,7 +112,7 @@ func naOperandNullMask(nullable bool, mask []uint8, scalar bool, size int) []uin
 		return make([]uint8, 0)
 	}
 	if scalar {
-		return utils.BinVecInit(size, mask[0] == 1)
+		return utils.BinVecInit(size, mask[0]&1 == 1)
 	}
 	m := utils.BinVecInit(size, false)
 	copy(m, mask)

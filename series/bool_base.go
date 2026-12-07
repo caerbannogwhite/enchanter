@@ -62,23 +62,12 @@ func (s Bools) Partition() SeriesPartition {
 
 // Return if the series has null values.
 func (s Bools) HasNull() bool {
-	for _, v := range s.nullMask {
-		if v != 0 {
-			return true
-		}
-	}
-	return false
+	return hasNull(s.nullMask, len(s.data))
 }
 
 // Return the number of null values in the series.
 func (s Bools) NullCount() int {
-	count := 0
-	for _, x := range s.nullMask {
-		for ; x != 0; x >>= 1 {
-			count += int(x & 1)
-		}
-	}
-	return count
+	return countNulls(s.nullMask, len(s.data))
 }
 
 // Return if the element at index i is null.
@@ -89,10 +78,10 @@ func (s Bools) IsNull(i int) bool {
 	return false
 }
 
-// Return the null mask of the series.
 // PackedNullMask returns the bit-packed null mask as a view: bit set
 // means null, and the mask is empty when the series is not nullable.
-// Callers must not modify it.
+// The bits behind the last element have no meaning. Callers must not
+// modify the mask.
 func (s Bools) PackedNullMask() []uint8 {
 	return s.nullMask
 }

@@ -108,16 +108,17 @@ func BinVecCount(v []uint8) int {
 	return count
 }
 
-// This function computes the bitwise OR of two binary vectors.
+// This function computes the bitwise OR of two scalar binary vectors.
 // The result is stored in the third argument.
 func BinVecOrSS(a, b, res []uint8) {
 	res[0] = a[0] | b[0]
 }
 
-// This function computes the bitwise OR of a binary vectors.
-// The result is stored in the second argument.
+// This function computes the bitwise OR of a scalar and a vector binary
+// vector, broadcasting the scalar. Only the first bit of the scalar counts.
+// The result is stored in the third argument.
 func BinVecOrSV(a, b, res []uint8) {
-	if a[0] == 0 {
+	if a[0]&1 == 0 {
 		copy(res, b)
 	} else {
 		for i := range res {
@@ -126,10 +127,11 @@ func BinVecOrSV(a, b, res []uint8) {
 	}
 }
 
-// This function computes the bitwise OR of a binary vectors.
-// The result is stored in the second argument.
+// This function computes the bitwise OR of a vector and a scalar binary
+// vector, broadcasting the scalar. Only the first bit of the scalar counts.
+// The result is stored in the third argument.
 func BinVecOrVS(a, b, res []uint8) {
-	if b[0] == 0 {
+	if b[0]&1 == 0 {
 		copy(res, a)
 	} else {
 		for i := range res {
@@ -153,10 +155,10 @@ func BinVecAndSS(a, b, res []uint8) {
 }
 
 // This function computes the bitwise AND of a scalar and a vector binary
-// vector, broadcasting the scalar. The result is stored in the third
-// argument.
+// vector, broadcasting the scalar. Only the first bit of the scalar counts.
+// The result is stored in the third argument.
 func BinVecAndSV(a, b, res []uint8) {
-	if a[0] == 0 {
+	if a[0]&1 == 0 {
 		for i := range res {
 			res[i] = 0
 		}
@@ -166,10 +168,10 @@ func BinVecAndSV(a, b, res []uint8) {
 }
 
 // This function computes the bitwise AND of a vector and a scalar binary
-// vector, broadcasting the scalar. The result is stored in the third
-// argument.
+// vector, broadcasting the scalar. Only the first bit of the scalar counts.
+// The result is stored in the third argument.
 func BinVecAndVS(a, b, res []uint8) {
-	if b[0] == 0 {
+	if b[0]&1 == 0 {
 		for i := range res {
 			res[i] = 0
 		}
