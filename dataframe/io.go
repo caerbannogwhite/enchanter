@@ -548,6 +548,9 @@ func (w *HtmlWriter) Write() error {
 
 // MarkdownWriter writes Markdown data from a DataFrame. Create one with WriteMarkdown,
 // configure it with the Set methods, then call Write.
+//
+// Every text is shown as it is. Characters that have a meaning in Markdown or HTML
+// get a backslash.
 type MarkdownWriter struct {
 	writer *encio.MarkDownWriter
 }
