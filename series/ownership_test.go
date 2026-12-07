@@ -175,9 +175,6 @@ func Test_Methods_LeaveTheirSourceAlone(t *testing.T) {
 			if method.Type.NumOut() != 1 || method.Type.Out(0) != seriesType || slices.Contains(inPlaceMethods, method.Name) {
 				continue
 			}
-			if method.Name == "Append" {
-				continue // open: Append writes into the mask of its source
-			}
 			argLists, ok := methodArgs(method.Name, newSource())
 			if !ok {
 				t.Errorf("%s.%s: add arguments for this method to methodArgs", typeName, method.Name)

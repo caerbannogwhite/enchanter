@@ -1,56 +1,5 @@
 package utils
 
-// This function merges two null masks into one.
-// Any of the two masks can be empty.
-func MergeNullMasks(s1Len int, s1Nullable bool, s1Mask []uint8, s2Len int, s2Nullable bool, s2Mask []uint8) (bool, []uint8) {
-	dataLen := s1Len + s2Len
-
-	if s1Nullable {
-		if dataLen > len(s1Mask)<<3 {
-			s1Mask = append(s1Mask, make([]uint8, (dataLen>>3)-len(s1Mask)+1)...)
-		}
-
-		if s2Nullable {
-
-			sIdx := s1Len
-			oIdx := 0
-			for _, v := range s2Mask {
-				for j := 0; j < 8; j++ {
-					if v&(1<<uint(j)) != 0 {
-						s1Mask[sIdx>>3] |= 1 << uint(sIdx%8)
-					}
-					sIdx++
-					oIdx++
-				}
-			}
-
-			return true, s1Mask
-		} else {
-			return true, s1Mask
-		}
-	} else {
-		if s2Nullable {
-			s1Mask = make([]uint8, (dataLen>>3)+1)
-
-			sIdx := s1Len
-			oIdx := 0
-			for _, v := range s2Mask {
-				for j := 0; j < 8; j++ {
-					if v&(1<<uint(j)) != 0 {
-						s1Mask[sIdx>>3] |= 1 << uint(sIdx%8)
-					}
-					sIdx++
-					oIdx++
-				}
-			}
-
-			return true, s1Mask
-		} else {
-			return false, make([]uint8, 0)
-		}
-	}
-}
-
 func BinVecInit(size int, flag bool) []uint8 {
 	vec := make([]uint8, (size+7)>>3)
 	if flag {
@@ -89,6 +38,51 @@ func BinVecResize(v []uint8, size int) []uint8 {
 	v2 := make([]uint8, (size+7)>>3)
 	copy(v2, v)
 	return v2
+}
+
+// BinVecAppend returns the first n bits of v followed by the first k bits of
+// add. A nil add stands for k zeros.
+//
+// No byte of v changes, because another vector can share them. New bytes go
+// behind v, and v is copied when its last byte has to change.
+func BinVecAppend(v []uint8, n int, add []uint8, k int) []uint8 {
+	if k == 0 {
+		return v
+	}
+
+	// at returns byte j of add without the bits past the first k.
+	at := func(j int) uint8 {
+		if add == nil || j < 0 || j*8 >= k {
+			return 0
+		}
+		if rest := k - j*8; rest < 8 {
+			return add[j] & (1<<uint(rest) - 1)
+		}
+		return add[j]
+	}
+
+	start := n >> 3      // the first byte with new bits
+	shift := uint(n % 8) // the number of old bits in it
+	keep := start        // the bytes of v that can stay
+	old := uint8(0)
+	if shift > 0 {
+		old = v[start] & (1<<shift - 1)
+		if v[start] == old|at(0)<<shift {
+			keep++
+		}
+	}
+	if len(v) != keep {
+		v = v[:keep:keep] // no capacity left, so append makes a copy
+	}
+
+	for i := keep; i < (n+k+7)>>3; i++ {
+		b := at(i-start)<<shift | at(i-start-1)>>(8-shift)
+		if i == start {
+			b |= old
+		}
+		v = append(v, b)
+	}
+	return v
 }
 
 func BinVecFilterByIndices(srcVec []uint8, indices []int) []uint8 {

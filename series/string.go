@@ -21,6 +21,7 @@ type Strings struct {
 	sorted     enchanter.SeriesSortOrder
 	data       []*string
 	nullMask   []uint8
+	tail       *utils.Tail // guards the room behind data and nullMask
 	partition  *SeriesStringPartition
 	ctx        *enchanter.Context
 }

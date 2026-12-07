@@ -23,6 +23,8 @@ import (
 //   - Group, GroupBy, UnGroup, MakeNullable, MakeNonNullable and
 //     Times.SetTimeFormat return a series that shares the elements of the
 //     source.
+//   - Append does not copy a series that was itself made by Append. The two
+//     share the elements they have in common.
 //   - A constructor that is called with makeCopy false uses the slice it is
 //     given. A DataFrame uses the series it is given, and frames made by
 //     Select, AddSeries or Replace share their columns.
@@ -84,9 +86,12 @@ type Series interface {
 	// given order. An index may repeat.
 	TakeIndices(indices []int) Series
 
-	// Append elements to the series.
-	// Value can be a single value, slice of values,
-	// a nullable value, a slice of nullable values or a series.
+	// Append returns the series with elements added at the end. The argument
+	// can be a single value, a slice of values, a nullable value, a slice of
+	// nullable values or a series. nil adds a null.
+	//
+	// Adding a null on its own copies the null mask. To add many of them, put
+	// the values in a slice and append that.
 	Append(v any) Series
 
 	// All-data accessors.

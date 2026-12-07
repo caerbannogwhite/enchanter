@@ -8,6 +8,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
+	"github.com/caerbannogwhite/enchanter/utils"
 )
 
 // Ints represents a series of ints.
@@ -16,6 +17,7 @@ type Ints struct {
 	sorted     enchanter.SeriesSortOrder
 	data       []int
 	nullMask   []uint8
+	tail       *utils.Tail // guards the room behind data and nullMask
 	partition  *SeriesIntPartition
 	ctx        *enchanter.Context
 }

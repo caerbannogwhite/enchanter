@@ -169,7 +169,9 @@ func (s Float64s) Get(i int) any {
 	return s.data[i]
 }
 
-// Append appends a value or a slice of values to the series.
+// Append returns the series with elements added at the end: a value, a slice of
+// values, a nullable value, a slice of nullable values or a series. nil adds a
+// null.
 func (s Float64s) Append(v any) Series {
 	if s.partition != nil {
 		return Errors{"Float64s.Append: cannot append values to a grouped series"}
@@ -177,65 +179,71 @@ func (s Float64s) Append(v any) Series {
 
 	switch v := v.(type) {
 	case nil:
-		s.data = append(s.data, 0)
-		s = s.MakeNullable().(Float64s)
-		if len(s.data) > len(s.nullMask)<<3 {
-			s.nullMask = append(s.nullMask, 0)
-		}
-		s.nullMask[(len(s.data)-1)>>3] |= 1 << uint8((len(s.data)-1)%8)
+		return s.extend([]float64{0}, true, []uint8{1})
 
 	case NAs:
-		s.isNullable, s.nullMask = utils.MergeNullMasks(len(s.data), s.isNullable, s.nullMask, v.Len(), true, utils.BinVecInit(v.Len(), true))
-		s.data = append(s.data, make([]float64, v.Len())...)
+		data := make([]float64, v.Len())
+		return s.extend(data, true, utils.BinVecInit(len(data), true))
 
 	case float64:
-		s.data = append(s.data, v)
-		if s.isNullable && len(s.data) > len(s.nullMask)<<3 {
-			s.nullMask = append(s.nullMask, 0)
-		}
+		return s.extend([]float64{v}, false, nil)
 
 	case []float64:
-		s.data = append(s.data, v...)
-		if s.isNullable && len(s.data) > len(s.nullMask)<<3 {
-			s.nullMask = append(s.nullMask, make([]uint8, (len(s.data)>>3)-len(s.nullMask))...)
-		}
+		return s.extend(v, false, nil)
 
 	case enchanter.NullableFloat64:
-		s.data = append(s.data, v.Value)
-		s = s.MakeNullable().(Float64s)
-		if len(s.data) > len(s.nullMask)<<3 {
-			s.nullMask = append(s.nullMask, 0)
-		}
-		if !v.Valid {
-			s.nullMask[(len(s.data)-1)>>3] |= 1 << uint8((len(s.data)-1)%8)
-		}
+		return s.Append([]enchanter.NullableFloat64{v})
 
 	case []enchanter.NullableFloat64:
-		ssize := len(s.data)
-		s.data = append(s.data, make([]float64, len(v))...)
-		s = s.MakeNullable().(Float64s)
-		if len(s.data) > len(s.nullMask)<<3 {
-			s.nullMask = append(s.nullMask, make([]uint8, (len(s.data)>>3)-len(s.nullMask)+1)...)
-		}
-		for i, b := range v {
-			s.data[ssize+i] = b.Value
-			if !b.Valid {
-				s.nullMask[(ssize+i)>>3] |= 1 << uint8((ssize+i)%8)
+		data := make([]float64, len(v))
+		nulls := utils.BinVecInit(len(v), false)
+		for i, e := range v {
+			data[i] = e.Value
+			if !e.Valid {
+				nulls[i>>3] |= 1 << uint(i%8)
 			}
 		}
+		return s.extend(data, true, nulls)
 
 	case Float64s:
 		if s.ctx != v.ctx {
 			return Errors{"Float64s.Append: cannot append Float64s from different contexts"}
 		}
-
-		s.isNullable, s.nullMask = utils.MergeNullMasks(len(s.data), s.isNullable, s.nullMask, len(v.data), v.isNullable, v.nullMask)
-		s.data = append(s.data, v.data...)
+		if !v.isNullable {
+			return s.extend(v.data, false, nil)
+		}
+		return s.extend(v.data, true, v.nullMask)
 
 	default:
 		return Errors{fmt.Sprintf("Float64s.Append: invalid type %T", v)}
 	}
+}
 
+// extend returns the series with the given elements added at the end. The
+// result is nullable when the series or the elements are. nulls is the null
+// mask of the elements, or nil when none of them is null.
+//
+// The elements and the mask in use are never written to. The room behind them
+// is used only after claiming it: another series may have been extended from
+// the same one.
+func (s Float64s) extend(data []float64, nullable bool, nulls []uint8) Series {
+	if nullable {
+		s = s.MakeNullable().(Float64s)
+	}
+	if len(data) == 0 {
+		return s.Copy()
+	}
+
+	n := len(s.data)
+	if !s.tail.Claim(n, n+len(data)) {
+		s.data = slices.Clip(s.data) // without capacity, append copies
+		s.nullMask = copyMask(s.nullMask)
+		s.tail = utils.NewTail(n + len(data))
+	}
+	s.data = append(s.data, data...)
+	if s.isNullable {
+		s.nullMask = utils.BinVecAppend(s.nullMask, n, nulls, len(data))
+	}
 	s.sorted = enchanter.SORTED_NONE
 	return s
 }
@@ -279,6 +287,7 @@ func (s Float64s) Copy() Series {
 
 	s.data = data
 	s.nullMask = nullMask
+	s.tail = nil
 	return s
 }
 
@@ -359,6 +368,7 @@ func (s Float64s) filterBoolSlice(mask []bool) Series {
 
 	s.data = data
 	s.nullMask = nullMask
+	s.tail = nil
 
 	return s
 }
@@ -374,6 +384,7 @@ func (s Float64s) filterIntSlice(indexes []int, check bool) Series {
 	if len(indexes) == 0 {
 		s.data = make([]float64, 0)
 		s.nullMask = make([]uint8, 0)
+		s.tail = nil
 		return s
 	}
 
@@ -411,6 +422,7 @@ func (s Float64s) filterIntSlice(indexes []int, check bool) Series {
 
 	s.data = data
 	s.nullMask = nullMask
+	s.tail = nil
 
 	return s
 }

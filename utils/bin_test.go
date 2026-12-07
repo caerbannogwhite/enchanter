@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"bytes"
+	"math/rand"
 	"testing"
 )
 
@@ -192,5 +194,60 @@ func Test_BinVec_And(t *testing.T) {
 	BinVecAndVS(a, BinVecInit(1, false), res)
 	if res[0] != 0 || res[1] != 0 {
 		t.Errorf("AndVS false: expected zeros, got %x %x", res[0], res[1])
+	}
+}
+
+// The result has the bits of both vectors, for every pair of lengths around
+// the byte boundaries. Neither vector changes, and bits past their lengths do
+// not get into the result.
+func Test_BinVecAppend(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	random := func(n int) ([]bool, []uint8) {
+		bits := make([]bool, n)
+		vec := BinVecInit(n, false)
+		for i := range bits {
+			if bits[i] = rng.Intn(2) == 0; bits[i] {
+				BinVecSet(vec, i, true)
+			}
+		}
+		if n%8 != 0 {
+			vec[len(vec)-1] |= 0xFF << uint(n%8) // bits that mean nothing
+		}
+		return bits, vec
+	}
+
+	for n := 0; n <= 25; n++ {
+		for k := 0; k <= 25; k++ {
+			for _, zeros := range []bool{false, true} {
+				a, va := random(n)
+				b, vb := random(k)
+				if zeros {
+					b, vb = make([]bool, k), nil
+				}
+
+				// Put va in a longer array, with room behind it.
+				array := append(append([]uint8{}, va...), 0xAA, 0xAA, 0xAA, 0xAA, 0xAA)
+				vbBefore := append([]uint8{}, vb...)
+				res := BinVecAppend(array[:len(va)], n, vb, k)
+
+				want := BinVecFromBools(append(append([]bool{}, a...), b...))
+				if k > 0 && !bytes.Equal(res, want) {
+					t.Fatalf("%d bits %08b and %d bits %08b: expected %08b, got %08b", n, va, k, vb, want, res)
+				}
+				if !bytes.Equal(array[:len(va)], va) || !bytes.Equal(vb, vbBefore) {
+					t.Fatalf("%d bits and %d bits: a source vector changed", n, k)
+				}
+			}
+		}
+	}
+}
+
+// Zeros are added in place: growing a vector bit by bit does not copy it each
+// time.
+func Test_BinVecAppend_ZerosInPlace(t *testing.T) {
+	v := append(make([]uint8, 0, 100), 1)
+	res := BinVecAppend(v, 1, nil, 300)
+	if &res[0] != &v[0] {
+		t.Error("the vector was copied, although its last byte did not change and there was room behind it")
 	}
 }

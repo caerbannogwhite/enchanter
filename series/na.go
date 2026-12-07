@@ -133,269 +133,46 @@ func (s NAs) TakeIndices(indices []int) Series {
 	return s
 }
 
-// Append elements to the series.
+// Append returns the series with elements added at the end. The result has the
+// type of the elements. nil and another NAs series add nulls.
 func (s NAs) Append(v any) Series {
-	var nullMask []byte
+	var t meta.BaseType
 	switch v := v.(type) {
 	case nil:
 		s.size++
 		return s
-
 	case NAs:
 		s.size += v.size
 		return s
 
-	case bool, enchanter.NullableBool, []bool, []enchanter.NullableBool, Bools:
-		var data []bool
-		switch v := v.(type) {
-		case bool:
-			data = make([]bool, s.size+1)
-			data[s.size] = v
-			nullMask = utils.BinVecInit(s.size+1, true)
-			nullMask[s.size>>3] &= ^(1 << uint(s.size%8))
-
-		case enchanter.NullableBool:
-			data = make([]bool, s.size+1)
-			nullMask = utils.BinVecInit(s.size+1, true)
-			if v.Valid {
-				data[s.size] = v.Value
-				nullMask[s.size>>3] &= ^(1 << uint(s.size%8))
-			}
-
-		case []bool:
-			data = append(make([]bool, s.size), v...)
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), len(v), false, make([]uint8, 0))
-
-		case []enchanter.NullableBool:
-			data = make([]bool, s.size+len(v))
-			nullMask = utils.BinVecInit(len(v), false)
-			for i, v := range v {
-				if v.Valid {
-					data[s.size+i] = v.Value
-				} else {
-					nullMask[i>>3] |= 1 << uint(i%8)
-				}
-			}
-
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), len(v), true, nullMask)
-
-		case Bools:
-			data = append(make([]bool, s.size), v.data...)
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), v.Len(), v.IsNullable(), v.nullMask)
+	case bool, []bool, enchanter.NullableBool, []enchanter.NullableBool, Bools:
+		t = meta.BoolType
+	case int, []int, enchanter.NullableInt, []enchanter.NullableInt, Ints:
+		t = meta.IntType
+	case int64, []int64, enchanter.NullableInt64, []enchanter.NullableInt64, Int64s:
+		t = meta.Int64Type
+	case float64, []float64, enchanter.NullableFloat64, []enchanter.NullableFloat64, Float64s:
+		t = meta.Float64Type
+	case string, []string, Strings:
+		t = meta.StringType
+	case enchanter.NullableString:
+		return s.Append([]enchanter.NullableString{v})
+	case []enchanter.NullableString:
+		// The constructor stores the NA text under the nulls.
+		data := make([]string, len(v))
+		nulls := make([]bool, len(v))
+		for i, e := range v {
+			data[i], nulls[i] = e.Value, !e.Valid
 		}
-
-		return Bools{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case int, enchanter.NullableInt, []int, []enchanter.NullableInt, Ints:
-		var data []int
-		switch v := v.(type) {
-		case int:
-			data = make([]int, s.size+1)
-			data[s.size] = v
-			nullMask = utils.BinVecInit(s.size+1, true)
-			nullMask[s.size>>3] &= ^(1 << uint(s.size%8))
-
-		case enchanter.NullableInt:
-			data = make([]int, s.size+1)
-			nullMask = utils.BinVecInit(s.size+1, true)
-			if v.Valid {
-				data[s.size] = v.Value
-				nullMask[s.size>>3] &= ^(1 << uint(s.size%8))
-			}
-
-		case []int:
-			data = append(make([]int, s.size), v...)
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), len(v), false, make([]uint8, 0))
-
-		case []enchanter.NullableInt:
-			data = make([]int, s.size+len(v))
-			nullMask = utils.BinVecInit(len(v), false)
-			for i, v := range v {
-				if v.Valid {
-					data[s.size+i] = v.Value
-				} else {
-					nullMask[i>>3] |= 1 << uint(i%8)
-				}
-			}
-
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), len(v), true, nullMask)
-
-		case Ints:
-			data = append(make([]int, s.size), v.data...)
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), v.Len(), v.IsNullable(), v.nullMask)
-		}
-
-		return Ints{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case int64, enchanter.NullableInt64, []int64, []enchanter.NullableInt64, Int64s:
-		var data []int64
-		switch v := v.(type) {
-		case int64:
-			data = make([]int64, s.size+1)
-			data[s.size] = v
-			nullMask = utils.BinVecInit(s.size+1, true)
-			nullMask[s.size>>3] &= ^(1 << uint(s.size%8))
-
-		case enchanter.NullableInt64:
-			data = make([]int64, s.size+1)
-			nullMask = utils.BinVecInit(s.size+1, true)
-			if v.Valid {
-				data[s.size] = v.Value
-				nullMask[s.size>>3] &= ^(1 << uint(s.size%8))
-			}
-
-		case []int64:
-			data = append(make([]int64, s.size), v...)
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), len(v), false, make([]uint8, 0))
-
-		case []enchanter.NullableInt64:
-			data = make([]int64, s.size+len(v))
-			nullMask = utils.BinVecInit(len(v), false)
-			for i, v := range v {
-				if v.Valid {
-					data[s.size+i] = v.Value
-				} else {
-					nullMask[i>>3] |= 1 << uint(i%8)
-				}
-			}
-
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), len(v), true, nullMask)
-
-		case Int64s:
-			data = append(make([]int64, s.size), v.data...)
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), v.Len(), v.IsNullable(), v.nullMask)
-		}
-
-		return Int64s{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case float64, enchanter.NullableFloat64, []float64, []enchanter.NullableFloat64, Float64s:
-		var data []float64
-		switch v := v.(type) {
-		case float64:
-			data = make([]float64, s.size+1)
-			data[s.size] = v
-			nullMask = utils.BinVecInit(s.size+1, true)
-			nullMask[s.size>>3] &= ^(1 << uint(s.size%8))
-
-		case enchanter.NullableFloat64:
-			data = make([]float64, s.size+1)
-			nullMask = utils.BinVecInit(s.size+1, true)
-			if v.Valid {
-				data[s.size] = v.Value
-				nullMask[s.size>>3] &= ^(1 << uint(s.size%8))
-			}
-
-		case []float64:
-			data = append(make([]float64, s.size), v...)
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), len(v), false, make([]uint8, 0))
-
-		case []enchanter.NullableFloat64:
-			data = make([]float64, s.size+len(v))
-			nullMask = utils.BinVecInit(len(v), false)
-			for i, v := range v {
-				if v.Valid {
-					data[s.size+i] = v.Value
-				} else {
-					nullMask[i>>3] |= 1 << uint(i%8)
-				}
-			}
-
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), len(v), true, nullMask)
-
-		case Float64s:
-			data = append(make([]float64, s.size), v.data...)
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), v.Len(), v.IsNullable(), v.nullMask)
-		}
-
-		return Float64s{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case string, enchanter.NullableString, []string, []enchanter.NullableString, Strings:
-		data := make([]*string, s.size)
-		for i := 0; i < s.size; i++ {
-			data[i] = s.ctx.StringPool.Put(enchanter.NA_TEXT)
-		}
-
-		switch v := v.(type) {
-		case string:
-			data = append(data, s.ctx.StringPool.Put(v))
-			nullMask = utils.BinVecInit(s.size+1, true)
-			nullMask[s.size>>3] &= ^(1 << uint(s.size%8))
-
-		case enchanter.NullableString:
-			nullMask = utils.BinVecInit(s.size+1, true)
-			if v.Valid {
-				data = append(data, s.ctx.StringPool.Put(v.Value))
-				nullMask[s.size>>3] &= ^(1 << uint(s.size%8))
-			} else {
-				data = append(data, s.ctx.StringPool.Put(enchanter.NA_TEXT))
-			}
-
-		case []string:
-			data = append(data, make([]*string, len(v))...)
-			for i, v := range v {
-				data[s.size+i] = s.ctx.StringPool.Put(v)
-			}
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), len(v), false, make([]uint8, 0))
-
-		case []enchanter.NullableString:
-			data = append(data, make([]*string, len(v))...)
-			nullMask = utils.BinVecInit(len(v), false)
-			for i, v := range v {
-				if v.Valid {
-					data[s.size+i] = s.ctx.StringPool.Put(v.Value)
-				} else {
-					nullMask[i>>3] |= 1 << uint(i%8)
-					data[s.size+i] = s.ctx.StringPool.Put(enchanter.NA_TEXT)
-				}
-			}
-
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), len(v), true, nullMask)
-
-		case Strings:
-			data = append(data, v.data...)
-			_, nullMask = utils.MergeNullMasks(s.size, true, utils.BinVecInit(s.size, true), v.Len(), v.IsNullable(), v.nullMask)
-		}
-
-		return Strings{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
+		return s.Append(NewSeriesString(data, nulls, false, s.ctx))
+	case time.Time, []time.Time, enchanter.NullableTime, []enchanter.NullableTime, Times:
+		t = meta.TimeType
+	case time.Duration, []time.Duration, enchanter.NullableDuration, []enchanter.NullableDuration, Durations:
+		t = meta.DurationType
 	default:
 		return Errors{fmt.Sprintf("NAs.Append: invalid type %T", v)}
 	}
+	return s.Cast(t).Append(v)
 }
 
 // All-data accessors.
