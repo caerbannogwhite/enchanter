@@ -157,6 +157,15 @@ func (w *CsvWriter) SetNaText(naText string) *CsvWriter {
 	return w
 }
 
+// SetDateTimeFormat sets the format of all times. Without it, a column uses its
+// own format (Times.SetTimeFormat) or the one of the context. When these are the
+// default format, the times are written in UTC and with their fraction of a
+// second.
+func (w *CsvWriter) SetDateTimeFormat(dateTimeFormat string) *CsvWriter {
+	w.writer = w.writer.SetDateTimeFormat(dateTimeFormat)
+	return w
+}
+
 func (w *CsvWriter) SetEol(eol string) *CsvWriter {
 	w.writer = w.writer.SetEol(eol)
 	return w

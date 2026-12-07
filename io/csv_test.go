@@ -9,7 +9,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
 	"github.com/caerbannogwhite/enchanter/series"
 )
@@ -647,5 +649,86 @@ func Test_IoCsv_ReadNoRows(t *testing.T) {
 	iod := FromCsv(ctx).SetReader(strings.NewReader("a,b\n1,2\n3,4\n")).SetHeader(true).SetGuessDataTypeLen(0).Read()
 	if iod.Error != nil || len(iod.Series) != 2 || iod.Series[1].Len() != 2 || iod.Series[1].Type() != meta.Int64Type {
 		t.Errorf("SetGuessDataTypeLen(0): expected two Int64 columns of two rows, got %v, error %v", iod.SeriesMeta, iod.Error)
+	}
+}
+
+// A time is the same after it is written and read. Its fraction of a second was lost, and
+// a time in another zone than UTC came back as another time.
+func Test_IoCsv_TimesKeepTheirValue(t *testing.T) {
+	zone := time.FixedZone("two hours east", 2*60*60)
+	times := []time.Time{
+		time.Date(2020, 1, 31, 10, 20, 30, 0, time.UTC),
+		time.Date(2020, 1, 31, 10, 20, 30, 123456789, time.UTC),
+		time.Date(2020, 1, 31, 10, 20, 30, 500000000, time.UTC),
+		time.Date(2020, 1, 1, 0, 30, 0, 0, zone),
+		time.Date(2020, 7, 1, 12, 0, 0, 1000, zone),
+		{},
+	}
+	nulls := []bool{false, false, false, false, false, true}
+	iod := NewIoData(ctx)
+	iod.AddSeries(series.NewSeriesTime(times, nulls, true, ctx), SeriesMeta{Name: "at"})
+
+	var b bytes.Buffer
+	if err := iod.ToCsv().SetEol("\n").SetNaText("").SetWriter(&b).Write(); err != nil {
+		t.Fatal(err)
+	}
+	want := "at\n2020-01-31 10:20:30\n2020-01-31 10:20:30.123456789\n2020-01-31 10:20:30.5\n" +
+		"2019-12-31 22:30:00\n2020-07-01 10:00:00.000001\n\"\"\n"
+	if b.String() != want {
+		t.Errorf("expected\n%s\ngot\n%s", want, b.String())
+	}
+
+	back := FromCsv(ctx).SetReader(&b).SetNullValues(true).Read()
+	if back.Error != nil {
+		t.Fatal(back.Error)
+	}
+	for i, got := range elements(back.Series[0]) {
+		if at, ok := got.(time.Time); ok == nulls[i] || ok && !at.Equal(times[i]) {
+			t.Errorf("row %d: expected %v (null %v), got %v", i, times[i], nulls[i], got)
+		}
+	}
+}
+
+// The format of the writer is used before the one of the column, and the one of the column
+// before the one of the context. SetDateTimeFormat of the writer had no effect.
+func Test_IoCsv_WriteTimeFormats(t *testing.T) {
+	at := time.Date(2020, 1, 31, 10, 20, 30, 500000000, time.FixedZone("two hours east", 2*60*60))
+	for _, c := range []struct{ before, after, column, writer, want string }{
+		{want: "2020-01-31 08:20:30.5"},
+		{before: "2006", want: "2020"},
+		{after: "2006", want: "2020"},
+		{column: "02/01/2006", want: "31/01/2020"},
+		{before: "2006", column: "02/01/2006", want: "31/01/2020"},
+		{after: "2006", column: "02/01/2006", want: "31/01/2020"},
+		{writer: time.RFC3339Nano, want: "2020-01-31T10:20:30.5+02:00"},
+		{after: "2006", column: "02/01/2006", writer: "15:04", want: "10:20"},
+		{writer: enchanter.DATE_TIME_FORMAT, want: "2020-01-31 10:20:30"},
+		{column: "02/01/2006", writer: enchanter.DATE_TIME_FORMAT, want: "2020-01-31 10:20:30"},
+	} {
+		ctx := enchanter.NewContext()
+		if c.before != "" {
+			ctx.SetDateTimeFormat(c.before)
+		}
+		var s series.Series = series.NewSeriesTime([]time.Time{at}, nil, true, ctx)
+		if c.after != "" {
+			ctx.SetDateTimeFormat(c.after)
+		}
+		if c.column != "" {
+			s = s.(series.Times).SetTimeFormat(c.column)
+		}
+		iod := NewIoData(ctx)
+		iod.AddSeries(s, SeriesMeta{Name: "at"})
+
+		var b bytes.Buffer
+		w := iod.ToCsv().SetEol("\n").SetWriter(&b)
+		if c.writer != "" {
+			w.SetDateTimeFormat(c.writer)
+		}
+		if err := w.Write(); err != nil {
+			t.Fatal(err)
+		}
+		if want := "at\n" + c.want + "\n"; b.String() != want {
+			t.Errorf("%+v: got %q", c, b.String())
+		}
 	}
 }

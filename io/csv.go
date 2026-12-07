@@ -13,6 +13,7 @@ import (
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
+	"github.com/caerbannogwhite/enchanter/series"
 )
 
 // CsvReader reads a CSV file. Without a schema, the first rows decide the type of
@@ -311,6 +312,10 @@ func (w *CsvWriter) SetNaText(naText string) *CsvWriter {
 	return w
 }
 
+// SetDateTimeFormat sets the format of all times. Without it, a column uses its own format
+// (Times.SetTimeFormat) or the one of the context. When these are the default format, the
+// times are written in UTC and with their fraction of a second, so that no part of the
+// value is lost.
 func (w *CsvWriter) SetDateTimeFormat(dateTimeFormat string) *CsvWriter {
 	w.useParamDateTimeFormat = true
 	w.dateTimeFormat = dateTimeFormat
@@ -323,6 +328,8 @@ func (w *CsvWriter) SetEol(eol string) *CsvWriter {
 	return w
 }
 
+// SetQuote sets the text around a cell that needs quotes. With an empty text no cell gets
+// quotes, as with CsvQuotingNone.
 func (w *CsvWriter) SetQuote(quote string) *CsvWriter {
 	w.useParamQuote = true
 	w.quote = quote
@@ -422,6 +429,20 @@ func (b *csvWriteBuf) flush() error {
 	return b.w.Flush()
 }
 
+// timeText returns the function that gives the text of a time in the column.
+func (w *CsvWriter) timeText(s series.Times) func(i int) string {
+	format := s.GetTimeFormat()
+	if w.useParamDateTimeFormat || format == enchanter.DATE_TIME_FORMAT {
+		format = w.dateTimeFormat // without the setting it is the one of the context
+	}
+
+	times := s.Times()
+	if format == enchanter.DATE_TIME_FORMAT && !w.useParamDateTimeFormat {
+		return func(i int) string { return times[i].UTC().Format(enchanter.DATE_TIME_FORMAT + ".999999999") }
+	}
+	return func(i int) string { return times[i].Format(format) }
+}
+
 func (w *CsvWriter) writeCsv(out io.Writer) error {
 	buf := newCsvWriteBuf(out)
 
@@ -461,7 +482,13 @@ func (w *CsvWriter) writeCsv(out io.Writer) error {
 
 	// The columns whose cells get quotes even when they do not need them.
 	quoted := make([]bool, len(w.ioData.Series))
+	texts := make([]func(i int) string, len(w.ioData.Series))
 	for j, s := range w.ioData.Series {
+		texts[j] = s.GetAsString
+		if times, ok := s.(series.Times); ok {
+			texts[j] = w.timeText(times)
+		}
+
 		switch w.quoting {
 		case CsvQuotingAll:
 			quoted[j] = true
@@ -479,7 +506,7 @@ func (w *CsvWriter) writeCsv(out io.Writer) error {
 			if s.IsNull(i) {
 				field(w.naText, false)
 			} else {
-				field(s.GetAsString(i), quoted[j])
+				field(texts[j](i), quoted[j])
 			}
 		}
 
