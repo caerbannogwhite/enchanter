@@ -19,6 +19,7 @@ type DataFrame struct {
 	err          error
 	names        []string
 	series       []series.Series
+	tail         *utils.Tail // guards the room behind names and series
 	groupByNames []string
 	ctx          *enchanter.Context
 }
@@ -41,9 +42,10 @@ func (df DataFrame) Context() *enchanter.Context {
 	return df.ctx
 }
 
-// Names returns the names of the series in the dataframe.
+// Names returns the names of the series in the dataframe, in a slice of its
+// own.
 func (df DataFrame) Names() []string {
-	return df.names
+	return slices.Clone(df.names)
 }
 
 // Types returns the types of the series in the dataframe.
@@ -89,6 +91,8 @@ func (df DataFrame) ColIndex(name string) int {
 	return -1
 }
 
+// AddSeries returns a frame with the given column added at the end. The column
+// is not copied: the frame and the caller share its storage.
 func (df DataFrame) AddSeries(name string, series series.Series) DataFrame {
 	if df.err != nil {
 		return df
@@ -104,6 +108,13 @@ func (df DataFrame) AddSeries(name string, series series.Series) DataFrame {
 		return df
 	}
 
+	// Another frame may have the same lists of columns and may have used the
+	// room behind them. Clip then makes append copy the lists.
+	if n := len(df.names); !df.tail.Claim(n, n+1) {
+		df.names = slices.Clip(df.names)
+		df.series = slices.Clip(df.series)
+		df.tail = utils.NewTail(n + 1)
+	}
 	df.names = append(df.names, name)
 	df.series = append(df.series, series)
 
@@ -236,6 +247,8 @@ func (df DataFrame) AddSeriesFromDurations(name string, data []time.Duration, nu
 	return df.AddSeries(name, series.NewSeriesDuration(data, nullMask, makeCopy, df.ctx))
 }
 
+// Replace returns a frame with the named column replaced by the given one. The
+// column is not copied: the frame and the caller share its storage.
 func (df DataFrame) Replace(name string, s series.Series) DataFrame {
 	if df.err != nil {
 		return df
@@ -257,6 +270,8 @@ func (df DataFrame) Replace(name string, s series.Series) DataFrame {
 		return df
 	}
 
+	// Another frame may have the same list of columns.
+	df.series = slices.Clone(df.series)
 	df.series[index] = s
 	return df
 }
@@ -479,7 +494,7 @@ func (df DataFrame) GroupBy(by ...string) DataFrame {
 
 	// Lazy: just record the grouping. Agg reads the columns when it runs.
 	df.isGrouped = true
-	df.groupByNames = by
+	df.groupByNames = slices.Clone(by)
 
 	return df
 }
@@ -837,7 +852,7 @@ func (df DataFrame) OrderBy(params ...SortParam) DataFrame {
 ////////////////////////			SUMMARY
 
 func (df DataFrame) Agg(aggregators ...aggregator) aggregatorBuilder {
-	return aggregatorBuilder{df, true, aggregators}
+	return aggregatorBuilder{df, true, slices.Clone(aggregators)}
 }
 
 // buildGroupKeyCols returns the group-by columns, in the order recorded by
