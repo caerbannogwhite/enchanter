@@ -173,11 +173,17 @@ func (s Bools) Cast(t meta.BaseType) Series {
 		}
 
 	case meta.StringType:
+		if s.ctx == nil && len(s.data) > 0 {
+			return Errors{"Bools.Cast: a text needs a series with a context"}
+		}
 		data := make([]*string, len(s.data))
 
-		naTextPtr := s.ctx.StringPool.Put(enchanter.NA_TEXT)
-		trueTextPtr := s.ctx.StringPool.Put(enchanter.BOOL_TRUE_TEXT)
-		falseTextPtr := s.ctx.StringPool.Put(enchanter.BOOL_FALSE_TEXT)
+		var naTextPtr, trueTextPtr, falseTextPtr *string
+		if s.ctx != nil {
+			naTextPtr = s.ctx.StringPool.Put(enchanter.NA_TEXT)
+			trueTextPtr = s.ctx.StringPool.Put(enchanter.BOOL_TRUE_TEXT)
+			falseTextPtr = s.ctx.StringPool.Put(enchanter.BOOL_FALSE_TEXT)
+		}
 
 		if s.isNullable {
 			for i, v := range s.data {

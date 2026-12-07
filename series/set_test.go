@@ -77,9 +77,18 @@ func Test_Set_ValuesAndNulls(t *testing.T) {
 			}
 		}
 
-		s := c.source().MakeNonNullable()
-		if res := s.Set(3, c.want); res.IsNullable() || res.Get(3) != c.want {
+		if res := c.source().MakeNonNullable().Set(3, c.want); res.IsNullable() || res.Get(3) != c.want {
 			t.Errorf("%s.Set on a series that is not nullable: expected %v, got %v, nullable %v", c.name, c.want, res.Get(3), res.IsNullable())
+		}
+		for _, v := range c.values {
+			if res := c.source().MakeNonNullable().Set(3, v); res.NullCount() != 0 || res.Get(3) != c.want {
+				t.Errorf("%s.Set(3, %T) on a series that is not nullable: expected %v, got %v, %d nulls", c.name, v, c.want, res.Get(3), res.NullCount())
+			}
+		}
+		for _, v := range c.nulls {
+			if res := c.source().MakeNonNullable().Set(3, v); !res.IsNull(3) || res.NullCount() != 1 {
+				t.Errorf("%s.Set(3, %T) on a series that is not nullable: expected a null, got %v, %d nulls", c.name, v, res.Get(3), res.NullCount())
+			}
 		}
 	}
 }
@@ -89,9 +98,6 @@ func Test_Set_ValuesAndNulls(t *testing.T) {
 func Test_Set_NullPastTheEnd(t *testing.T) {
 	for name, newSource := range newSources() {
 		s := newSource()
-		if name == "NAs" {
-			continue // it has no null mask to write to
-		}
 		before := s.NullCount()
 		func() {
 			defer func() {

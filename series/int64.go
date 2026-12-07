@@ -195,7 +195,10 @@ func (s Int64s) Cast(t meta.BaseType) Series {
 		}
 
 	case meta.StringType:
-		if s.ctx.StringPool == nil {
+		if s.ctx == nil && len(s.data) > 0 {
+			return Errors{"Int64s.Cast: a text needs a series with a context"}
+		}
+		if s.ctx != nil && s.ctx.StringPool == nil {
 			return Errors{"Int64s.Cast: StringPool is nil"}
 		}
 

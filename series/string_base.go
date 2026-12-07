@@ -171,6 +171,9 @@ func (s Strings) Append(v any) Series {
 	if s.partition != nil {
 		return Errors{"Strings.Append: cannot append values to a grouped series"}
 	}
+	if s.ctx == nil && hasTexts(v) {
+		return Errors{"Strings.Append: a text needs a series with a context"}
+	}
 
 	switch v := v.(type) {
 	case nil:
@@ -180,9 +183,11 @@ func (s Strings) Append(v any) Series {
 		data := make([]*string, v.Len())
 		// Null string elements hold the interned NA text by convention;
 		// a nil pointer here crashes the first operator that reads it.
-		na := s.ctx.StringPool.Put(enchanter.NA_TEXT)
-		for i := range data {
-			data[i] = na
+		if len(data) > 0 {
+			na := s.ctx.StringPool.Put(enchanter.NA_TEXT)
+			for i := range data {
+				data[i] = na
+			}
 		}
 		return s.extend(data, true, utils.BinVecInit(len(data), true))
 

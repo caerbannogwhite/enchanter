@@ -118,6 +118,7 @@ func (s NAs) Set(i int, v any) Series {
 		return Errors{"NAs.Set: cannot set values on a grouped series"}
 	}
 	if v == nil {
+		_ = make([]struct{}, s.size)[i] // a wrong index panics, as it does for a value
 		return s
 	}
 	t, ok := typeFor(v)
@@ -147,10 +148,14 @@ func (s NAs) TakeIndices(indices []int) Series {
 }
 
 // Append returns the series with elements added at the end. The result has the
-// type of the elements. nil and another NAs series add nulls.
+// type of the elements. nil and another NAs series add nulls. A series without a
+// context, such as NAs{}, takes the context of the series that is added.
 func (s NAs) Append(v any) Series {
 	if s.partition != nil {
 		return Errors{"NAs.Append: cannot append values to a grouped series"}
+	}
+	if other, ok := v.(Series); ok && s.ctx == nil {
+		s.ctx = other.Context()
 	}
 
 	switch v := v.(type) {
@@ -165,6 +170,9 @@ func (s NAs) Append(v any) Series {
 	case enchanter.NullableString:
 		return s.Append([]enchanter.NullableString{v})
 	case []enchanter.NullableString:
+		if s.ctx == nil {
+			break // Strings.Append returns the error
+		}
 		// The constructor stores the NA text under the nulls.
 		data := make([]string, len(v))
 		nulls := make([]bool, len(v))
@@ -179,6 +187,22 @@ func (s NAs) Append(v any) Series {
 		return Errors{fmt.Sprintf("NAs.Append: invalid type %T", v)}
 	}
 	return s.Cast(t).Append(v)
+}
+
+// hasTexts returns true when a series of texts has to store a text to append v. A null has the NA
+// text.
+func hasTexts(v any) bool {
+	switch v := v.(type) {
+	case nil, string, enchanter.NullableString:
+		return true
+	case []string:
+		return len(v) > 0
+	case []enchanter.NullableString:
+		return len(v) > 0
+	case NAs:
+		return v.size > 0
+	}
+	return false
 }
 
 // typeFor returns the type of the series that holds v: a value, a slice of
@@ -274,9 +298,14 @@ func (s NAs) Cast(t meta.BaseType) Series {
 		// Null string elements hold the interned NA text by convention;
 		// nil pointers crash the generated operators.
 		data := make([]*string, s.size)
-		na := s.ctx.StringPool.Put(enchanter.NA_TEXT)
-		for i := range data {
-			data[i] = na
+		if s.size > 0 {
+			if s.ctx == nil {
+				return Errors{"NAs.Cast: a text needs a series with a context"}
+			}
+			na := s.ctx.StringPool.Put(enchanter.NA_TEXT)
+			for i := range data {
+				data[i] = na
+			}
 		}
 		return Strings{
 			isNullable: true,

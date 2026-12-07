@@ -551,3 +551,20 @@ func Test_SeriesTime_ResultsHaveAFormat(t *testing.T) {
 		}
 	}
 }
+
+// Without a format and without a context, times are printed with the usual format. This was a
+// crash, also for an empty series.
+func Test_SeriesTime_FormatWithoutContext(t *testing.T) {
+	if got := (Times{}).GetTimeFormat(); got != enchanter.DATE_TIME_FORMAT {
+		t.Errorf("the format: expected %q, got %q", enchanter.DATE_TIME_FORMAT, got)
+	}
+	if got := (Times{}).Cast(meta.StringType); got.Err() != nil || got.Type() != meta.StringType || got.Len() != 0 {
+		t.Errorf("no times as texts: got %v, %v", got, got.Err())
+	}
+	at := time.Date(2020, 1, 31, 10, 20, 30, 0, time.UTC)
+	for what, s := range map[string]Series{"Times": Times{}.Append(at), "NAs": NAs{}.Append(at), "Int64s": Int64s{}.Append(at.UnixNano()).Cast(meta.TimeType)} {
+		if got := s.DataAsString(); len(got) != 1 || got[0] != "2020-01-31 10:20:30" || s.GetAsString(0) != got[0] {
+			t.Errorf("a time from %s: expected 2020-01-31 10:20:30, got %v", what, got)
+		}
+	}
+}

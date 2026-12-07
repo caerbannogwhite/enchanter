@@ -48,29 +48,28 @@ func (s Strings) Set(i int, v any) Series {
 		return Errors{"Strings.Set: cannot set values on a grouped Series"}
 	}
 
-	null := false
+	text, null := enchanter.NA_TEXT, false
 	switch v := v.(type) {
 	case nil:
-		s = s.MakeNullable().(Strings)
-		s.data[i] = s.ctx.StringPool.Put(enchanter.NA_TEXT)
-		null = true
+		s, null = s.MakeNullable().(Strings), true
 
 	case string:
-		s.data[i] = s.ctx.StringPool.Put(v)
+		text = v
 
 	case enchanter.NullableString:
-		s = s.MakeNullable().(Strings)
+		s, null = s.MakeNullable().(Strings), !v.Valid
 		if v.Valid {
-			s.data[i] = s.ctx.StringPool.Put(v.Value)
-		} else {
-			s.data[i] = s.ctx.StringPool.Put(enchanter.NA_TEXT)
-			null = true
+			text = v.Value
 		}
 
 	default:
 		return Errors{fmt.Sprintf("Strings.Set: invalid type %T", v)}
 	}
+	if s.ctx == nil {
+		return Errors{"Strings.Set: a text needs a series with a context"}
+	}
 
+	s.data[i] = s.ctx.StringPool.Put(text)
 	markNull(s.nullMask, i, null)
 	s.sorted = enchanter.SORTED_NONE
 	return s

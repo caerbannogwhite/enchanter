@@ -34,10 +34,13 @@ func (s Times) ArrowArray() arrow.Array {
 // GetTimeFormat returns the format the elements are printed with. A series
 // without a format of its own uses the one of the context.
 func (s Times) GetTimeFormat() string {
-	if s.timeFormat == "" {
-		return s.ctx.GetDateTimeFormat()
+	switch {
+	case s.timeFormat != "":
+		return s.timeFormat
+	case s.ctx == nil:
+		return enchanter.DATE_TIME_FORMAT
 	}
-	return s.timeFormat
+	return s.ctx.GetDateTimeFormat()
 }
 
 // SetTimeFormat returns the series with another format to print the elements
@@ -165,6 +168,9 @@ func (s Times) Cast(t meta.BaseType) Series {
 		}
 
 	case meta.StringType:
+		if s.ctx == nil && len(s.data) > 0 {
+			return Errors{"Times.Cast: a text needs a series with a context"}
+		}
 		format := s.GetTimeFormat()
 		data := make([]*string, len(s.data))
 		if s.isNullable {

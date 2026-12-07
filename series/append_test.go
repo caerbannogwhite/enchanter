@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/caerbannogwhite/enchanter"
+	"github.com/caerbannogwhite/enchanter/meta"
 )
 
 // appendKind builds the values of one series type from ints, so that one test
@@ -366,6 +368,111 @@ func Test_Append_ToNAs(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// The context has the pool of all texts, so a series without a context has no place for a text.
+// This was a crash. A call that stores no text works.
+func Test_TextsWithoutContext(t *testing.T) {
+	toText := func(any) any { return "x" }
+	toNullableText := func(_ any, null bool) (any, bool) { return "x", null }
+	noTexts := NAs{}.Append(nil) // one null
+
+	calls := map[string]func() Series{ // with a text to store
+		"NAs, set":                    func() Series { return noTexts.Set(0, "x") },
+		"NAs, cast":                   func() Series { return noTexts.Cast(meta.StringType) },
+		"NAs, map":                    func() Series { return noTexts.MapNull(toNullableText) },
+		"NAs, append an empty series": func() Series { return noTexts.Append(Strings{}) },
+		"Strings, append nil":         func() Series { return Strings{}.Append(nil) },
+		"Strings, append NAs":         func() Series { return Strings{}.Append(noTexts) },
+	}
+	emptyCalls := map[string]func() Series{
+		"NAs, cast":             func() Series { return NAs{}.Cast(meta.StringType) },
+		"Strings, append NAs{}": func() Series { return Strings{}.Append(NAs{}) },
+	}
+	for name, kind := range appendKinds() {
+		if name == "Strings" {
+			continue
+		}
+		empty := reflect.Zero(reflect.TypeOf(kind.empty())).Interface().(Series)
+		one, two := empty.Append(kind.value(1)), empty.Append(kind.value(1)).Append(nil)
+		calls[name+", cast"] = func() Series { return one.Cast(meta.StringType) }
+		calls[name+", cast with a null"] = func() Series { return two.Cast(meta.StringType) }
+		calls[name+", map"] = func() Series { return one.Map(toText) }
+		calls[name+", map with a null"] = func() Series { return two.MapNull(toNullableText) }
+		emptyCalls[name+", cast"] = func() Series { return empty.Cast(meta.StringType) }
+	}
+	text := enchanter.NullableString{Valid: true, Value: "x"}
+	a := "a"
+	for _, v := range []any{"x", nil, text, enchanter.NullableString{}} {
+		calls[fmt.Sprintf("Strings, set %T %v", v, v)] = func() Series { return Strings{data: []*string{&a}}.Set(0, v) }
+	}
+	for name, s := range map[string]Series{"NAs": NAs{}, "NAs with a null": noTexts, "Strings": Strings{}} {
+		for _, v := range []any{"x", []string{"x"}, text, enchanter.NullableString{}, []enchanter.NullableString{text}} {
+			calls[fmt.Sprintf("%s, append %T %v", name, v, v)] = func() Series { return s.Append(v) }
+		}
+		if s.Len() == 0 {
+			emptyCalls[name+", append no texts"] = func() Series { return s.Append([]string{}) }
+			emptyCalls[name+", append no nullable texts"] = func() Series { return s.Append([]enchanter.NullableString{}) }
+			emptyCalls[name+", append Strings{}"] = func() Series { return s.Append(Strings{}) }
+		}
+	}
+
+	result := func(f func() Series) (s Series) {
+		defer func() {
+			if r := recover(); r != nil {
+				s = Errors{fmt.Sprint("crash: ", r)}
+			}
+		}()
+		return f()
+	}
+	for what, f := range calls {
+		if s := result(f); s.Err() == nil || !strings.HasSuffix(s.Err().Error(), ": a text needs a series with a context") {
+			t.Errorf("%s: expected an error about the context, got %v, %v", what, s, s.Err())
+		}
+	}
+	for what, f := range emptyCalls {
+		if s := result(f); s.Err() != nil || s.Type() != meta.StringType || s.Len() != 0 {
+			t.Errorf("%s: expected no texts, got %v, %v", what, s, s.Err())
+		}
+	}
+}
+
+// NAs{} is the start of a series that grows from others. It has no context, so it takes the
+// context of the first one. Texts were a crash, and the other types an error.
+func Test_Append_ToNAsWithoutContext(t *testing.T) {
+	kinds := appendKinds()
+	kinds["NAs"] = appendKind{series: func(v []int, nulls []bool) Series { return NewSeriesNA(len(v), ctx) }}
+	for name, kind := range kinds {
+		part := kind.series([]int{1, 2}, []bool{false, true})
+		for what, res := range map[string]Series{
+			"NAs{}":                           NAs{}.Append(part),
+			"NAs{}, twice":                    NAs{}.Append(part.Slice(0, 1)).Append(part.Slice(1, 2)),
+			"NAs{} after a series without it": NAs{}.Append(NAs{}).Append(part),
+		} {
+			if res.Err() != nil {
+				t.Errorf("%s, %s: %v", what, name, res.Err())
+			} else if res.Type() != part.Type() || !reflect.DeepEqual(res.DataAsString(), part.DataAsString()) || res.Context() != ctx {
+				t.Errorf("%s, %s: expected %v %v with the context, got %v %v, %v", what, name,
+					part.Type(), part.DataAsString(), res.Type(), res.DataAsString(), res.Context() == ctx)
+			}
+		}
+
+		empty := reflect.Zero(reflect.TypeOf(part)).Interface().(Series)
+		if res := (NAs{}).Append(empty); res.Type() != part.Type() || res.Len() != 0 {
+			t.Errorf("%T{} without a context: got %v", empty, res)
+		}
+
+		withNull := NAs{}.Append(nil).Append(part)
+		if want := append([]string{NA_TEXT}, part.DataAsString()...); withNull.Err() != nil || !reflect.DeepEqual(withNull.DataAsString(), want) {
+			t.Errorf("a null and %s: expected %v, got %v, %v", name, want, withNull.DataAsString(), withNull.Err())
+		}
+
+		// A context stays. Only nulls can come from another one.
+		other := enchanter.NewContext()
+		if res := NewSeriesNA(1, other).Append(part); name == "NAs" && (res.Err() != nil || res.Context() != other) || name != "NAs" && res.Err() == nil {
+			t.Errorf("%s from another context: got %v, %v", name, res, res.Err())
 		}
 	}
 }

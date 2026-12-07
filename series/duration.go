@@ -156,6 +156,9 @@ func (s Durations) Cast(t meta.BaseType) Series {
 		}
 
 	case meta.StringType:
+		if s.ctx == nil && len(s.data) > 0 {
+			return Errors{"Durations.Cast: a text needs a series with a context"}
+		}
 		data := make([]*string, len(s.data))
 		if s.isNullable {
 			for i, v := range s.data {

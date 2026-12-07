@@ -216,6 +216,9 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 		return s.Copy()
 
 	case meta.StringType:
+		if s.ctx == nil && len(s.data) > 0 {
+			return Errors{"Float64s.Cast: a text needs a series with a context"}
+		}
 		data := make([]*string, len(s.data))
 		if s.isNullable {
 			for i, v := range s.data {

@@ -70,6 +70,9 @@ func mapSeries(name string, s Series, timeFormat string, f func(i int) (any, boo
 		return fill(Float64s{isNullable: isNullable, data: data, nullMask: nullMask, ctx: ctx}, setter(data))
 
 	case string:
+		if ctx == nil {
+			return Errors{name + ": a text needs a series with a context"}
+		}
 		data := make([]*string, n)
 		na := ctx.StringPool.Put(enchanter.NA_TEXT)
 		for i := 0; i < start; i++ {
