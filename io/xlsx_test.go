@@ -3,10 +3,12 @@ package io
 import (
 	"os"
 	"path/filepath"
-
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/caerbannogwhite/enchanter/series"
+	"github.com/tealeg/xlsx"
 )
 
 func Test_IoXlsx_ValidWrite(t *testing.T) {
@@ -82,5 +84,71 @@ func Test_IoXlsx_SetRowsLimitsRows(t *testing.T) {
 	}
 	if limited.NRows() != rowLimit {
 		t.Errorf("SetRows(%d) not honoured: expected %d rows, got %d", rowLimit, rowLimit, limited.NRows())
+	}
+}
+
+// xlsxFile writes the rows to a sheet and returns the path of the file.
+func xlsxFile(t *testing.T, rows ...[]string) string {
+	t.Helper()
+	file := xlsx.NewFile()
+	sheet, err := file.AddSheet("s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cells := range rows {
+		row := sheet.AddRow()
+		for _, text := range cells {
+			row.AddCell().SetString(text)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "in.xlsx")
+	if err := file.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A row can be shorter than the header, and cells without text to the right of
+// the table are ignored. Text in such a cell is an error that names the row as
+// the spreadsheet counts it. It used to crash.
+func Test_IoXlsx_ReadRowsOfAnotherLength(t *testing.T) {
+	path := xlsxFile(t, []string{"a", "b"}, []string{"x", "y", "", ""}, []string{"z"})
+	iod := FromXlsx(ctx).SetPath(path).SetSheet("s").Read()
+	if iod.Error != nil {
+		t.Fatal(iod.Error)
+	}
+	if want, got := []string{"y", ""}, iod.ByName("b").Data(); len(iod.Series) != 2 || !reflect.DeepEqual(got, want) {
+		t.Errorf("expected 2 columns and b = %q, got %d and %q", want, len(iod.Series), got)
+	}
+
+	path = xlsxFile(t, []string{"a", "b"}, []string{"x", "y"}, []string{"z", "w", "", "a note"})
+	for _, guessLen := range []int{1, 100} {
+		for _, nullValues := range []bool{false, true} {
+			iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetGuessDataTypeLen(guessLen).SetNullValues(nullValues).Read()
+			if iod.Error == nil || !strings.Contains(iod.Error.Error(), "row 3") {
+				t.Errorf("expected an error for row 3, got %v", iod.Error)
+			}
+		}
+	}
+}
+
+// A sheet with only a header has columns without rows. It used to crash.
+func Test_IoXlsx_ReadOnlyAHeader(t *testing.T) {
+	iod := FromXlsx(ctx).SetPath(xlsxFile(t, []string{"a", "b"})).SetSheet("s").Read()
+	if iod.Error != nil {
+		t.Fatal(iod.Error)
+	}
+	if len(iod.Series) != 2 || iod.SeriesMeta[1].Name != "b" || iod.NRows() != 0 {
+		t.Errorf("expected the columns a and b without rows, got %v", iod.SeriesMeta)
+	}
+}
+
+func Test_IoXlsx_ReadSchemaOfAnotherLength(t *testing.T) {
+	path := xlsxFile(t, []string{"a", "b"}, []string{"1", "2"})
+	for _, n := range []int{1, 3} {
+		iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetSchema(int64Schema(n)).Read()
+		if iod.Error == nil || !strings.Contains(iod.Error.Error(), "schema") {
+			t.Errorf("%d types for 2 columns: expected an error about the schema, got %v", n, iod.Error)
+		}
 	}
 }

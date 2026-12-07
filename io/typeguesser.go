@@ -198,6 +198,38 @@ type RowDataProvider interface {
 	Read() ([]string, error)
 }
 
+// matchHeader checks that there is a column for each name in the header. Data
+// without rows has no columns, so it gets text columns without rows.
+func matchHeader(columns []series.Series, names int, ctx *enchanter.Context) ([]series.Series, error) {
+	if len(columns) == 0 {
+		for i := 0; i < names; i++ {
+			columns = append(columns, series.NewSeriesString(nil, nil, false, ctx))
+		}
+	}
+	if len(columns) != names {
+		return nil, fmt.Errorf("the schema has %d columns, the header has %d", len(columns), names)
+	}
+	return columns, nil
+}
+
+// checkedRows checks that every row has the given number of fields.
+type checkedRows struct {
+	RowDataProvider
+	fields int
+	schema bool // the number comes from a schema, not from the first row
+}
+
+func (r checkedRows) Read() ([]string, error) {
+	record, err := r.RowDataProvider.Read()
+	if err == nil && len(record) != r.fields {
+		if r.schema {
+			return nil, fmt.Errorf("the schema has %d columns, the data has %d", r.fields, len(record))
+		}
+		return nil, fmt.Errorf("expected a row of %d fields, got %d", r.fields, len(record))
+	}
+	return record, err
+}
+
 func readRowData(reader RowDataProvider, nullValues bool, guessDataTypeLen int, maxLen int, schema *meta.Schema, ctx *enchanter.Context) ([]series.Series, error) {
 	var dataTypes []meta.BaseType
 	var recordsForGuessing [][]string
@@ -210,6 +242,12 @@ func readRowData(reader RowDataProvider, nullValues bool, guessDataTypeLen int, 
 	} else if guessDataTypeLen > maxLen {
 		guessDataTypeLen = maxLen
 	}
+
+	// Without rows there are no types to guess.
+	if schema == nil && maxLen == 0 {
+		return nil, nil
+	}
+	guessDataTypeLen = max(1, guessDataTypeLen)
 
 	counter := 0
 
@@ -227,6 +265,7 @@ func readRowData(reader RowDataProvider, nullValues bool, guessDataTypeLen int, 
 		recordsForGuessing[0] = record
 
 		tg.setLength(len(record))
+		reader = checkedRows{reader, len(record), false}
 
 		if nullValues {
 			tg.guessTypesNulls(record)
@@ -265,6 +304,7 @@ func readRowData(reader RowDataProvider, nullValues bool, guessDataTypeLen int, 
 	// Use schema
 	{
 		dataTypes = schema.GetDataTypes()
+		reader = checkedRows{reader, len(dataTypes), true}
 	}
 
 	nullMasks := make([][]bool, len(dataTypes))

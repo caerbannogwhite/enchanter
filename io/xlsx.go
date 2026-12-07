@@ -125,6 +125,14 @@ func (r *xlsxRowReader) Read() ([]string, error) {
 		}
 	}
 
+	// A sheet often has empty cells to the right of the table.
+	for last := len(values) - 1; last >= r.cols; last-- {
+		if values[last] != "" {
+			return nil, fmt.Errorf("row %d: there is a value in column %d, but the header has %d columns", r.row, last+1, r.cols)
+		}
+		values = values[:last]
+	}
+
 	return values, nil
 }
 
@@ -159,8 +167,11 @@ func readXlsx(
 	}
 
 	series, err := readRowData(xlsxRowReader, nullValues, guessDataTypeLen, rows, schema, ctx)
+	if err == nil {
+		series, err = matchHeader(series, len(names), ctx)
+	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("readXlsx: %w", err)
 	}
 
 	return names, series, nil

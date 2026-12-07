@@ -3,6 +3,7 @@ package io
 import (
 	"bytes"
 	"encoding/csv"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -493,5 +494,145 @@ func Test_IoCsv_WriteQuotingModes(t *testing.T) {
 		if got := b.String(); got != want {
 			t.Errorf("quoting %d:\nexpected %q\ngot      %q", quoting, want, got)
 		}
+	}
+}
+
+// int64Schema returns a schema of n Int64 columns.
+func int64Schema(n int) *meta.Schema {
+	schema := meta.InitSchema()
+	for i := 0; i < n; i++ {
+		schema.AddPrimitive(meta.Primitive{Base: meta.Int64Type})
+	}
+	return &schema
+}
+
+// A row with more or fewer fields than the first one is an error that names
+// the line. It used to crash, or to shift the values of the columns after it.
+func Test_IoCsv_ReadRowsOfAnotherLength(t *testing.T) {
+	schema := int64Schema(2)
+
+	for _, c := range []struct {
+		name, text string
+		line       string
+	}{
+		{"one field too many", "a,b\n1,2\n3,4,5\n", "line 3"},
+		{"one field too few", "a,b\n1,2\n3\n5,6\n", "line 3"},
+		{"more fields than names", "a,b\n1,2,3\n4,5,6\n", "line 2"},
+		{"fewer fields than names", "a,b\n1\n2\n", "line 2"},
+		{"a delimiter at the end of the rows", "a,b\n1,2,\n3,4,\n", "line 2"},
+		{"after a line break in a cell", "a,b\n\"1\n1\",2\n3\n", "line 4"},
+	} {
+		for _, guessLen := range []int{1, 100} {
+			for _, nullValues := range []bool{false, true} {
+				for _, header := range []bool{true, false} {
+					if !header && strings.HasSuffix(c.name, "names") {
+						continue
+					}
+					for _, withSchema := range []bool{false, true} {
+						reader := FromCsv(ctx).SetReader(strings.NewReader(c.text)).SetHeader(header).SetGuessDataTypeLen(guessLen).SetNullValues(nullValues)
+						if withSchema {
+							if !nullValues && (!header || strings.Contains(c.text, "\"")) {
+								continue // the text is not a number, which is another error
+							}
+							reader = reader.SetSchema(schema)
+						}
+						iod := reader.Read()
+						if iod.Error == nil || !strings.Contains(iod.Error.Error(), c.line+":") {
+							t.Errorf("%s (guess length %d, nulls %v, header %v, schema %v): expected an error for %s, got %v",
+								c.name, guessLen, nullValues, header, withSchema, c.line, iod.Error)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// A schema has a type for every column of the file.
+func Test_IoCsv_ReadSchemaOfAnotherLength(t *testing.T) {
+	for _, n := range []int{1, 3} {
+		for _, nullValues := range []bool{false, true} {
+			for _, header := range []bool{true, false} {
+				text := "1,2\n3,4\n"
+				if header {
+					text = "a,b\n" + text
+				}
+				iod := FromCsv(ctx).SetReader(strings.NewReader(text)).SetHeader(header).SetNullValues(nullValues).
+					SetSchema(int64Schema(n)).Read()
+				if iod.Error == nil || !strings.Contains(iod.Error.Error(), "schema") {
+					t.Errorf("%d types for 2 columns, header %v: expected an error about the schema, got %v", n, header, iod.Error)
+				}
+			}
+		}
+	}
+}
+
+// Whatever the lengths of the rows are, the reader returns an error or columns
+// of the same length.
+func Test_IoCsv_ReadRandomRows(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	for round := 0; round < 3000; round++ {
+		rows := make([]string, 1+rng.Intn(5))
+		lengths := map[int]bool{}
+		for i := range rows {
+			n := 2
+			if rng.Intn(4) == 0 {
+				n = 1 + rng.Intn(4)
+			}
+			lengths[n] = true
+			fields := make([]string, n)
+			for j := range fields {
+				fields[j] = []string{"1", "2.5", "x", "true", "2020-01-01", "7"}[rng.Intn(6)]
+			}
+			rows[i] = strings.Join(fields, ",")
+		}
+		text := strings.Join(rows, "\n") + "\n"
+		header := rng.Intn(2) == 0
+
+		iod := FromCsv(ctx).SetReader(strings.NewReader(text)).SetHeader(header).SetGuessDataTypeLen(1 + rng.Intn(4)).SetNullValues(true).Read()
+		if len(lengths) > 1 {
+			if iod.Error == nil {
+				t.Fatalf("expected an error for\n%s", text)
+			}
+			continue
+		}
+		if iod.Error != nil {
+			t.Fatalf("%v for\n%s", iod.Error, text)
+		}
+		want := len(rows)
+		if header {
+			want--
+		}
+		for _, s := range iod.Series {
+			if s.Len() != want {
+				t.Fatalf("expected %d rows, got %d for\n%s", want, s.Len(), text)
+			}
+		}
+	}
+}
+
+// A file with only a header has columns without rows, and so does the result
+// of SetRows(0).
+func Test_IoCsv_ReadNoRows(t *testing.T) {
+	for name, reader := range map[string]*CsvReader{
+		"only a header":       FromCsv(ctx).SetReader(strings.NewReader("a,b\n")),
+		"SetRows(0)":          FromCsv(ctx).SetReader(strings.NewReader("a,b\n1,2\n")).SetRows(0),
+		"SetRows(0), schema":  FromCsv(ctx).SetReader(strings.NewReader("a,b\n1,2\n")).SetRows(0).SetSchema(int64Schema(2)),
+		"only a header, null": FromCsv(ctx).SetReader(strings.NewReader("a,b\n")).SetNullValues(true),
+	} {
+		iod := reader.SetHeader(true).Read()
+		if iod.Error != nil {
+			t.Errorf("%s: %v", name, iod.Error)
+			continue
+		}
+		if len(iod.Series) != 2 || iod.SeriesMeta[0].Name != "a" || iod.SeriesMeta[1].Name != "b" || iod.Series[0].Len() != 0 || iod.Series[1].Len() != 0 {
+			t.Errorf("%s: expected the columns a and b without rows, got %v", name, iod.SeriesMeta)
+		}
+	}
+
+	// A guess length that is not positive means one row.
+	iod := FromCsv(ctx).SetReader(strings.NewReader("a,b\n1,2\n3,4\n")).SetHeader(true).SetGuessDataTypeLen(0).Read()
+	if iod.Error != nil || len(iod.Series) != 2 || iod.Series[1].Len() != 2 || iod.Series[1].Type() != meta.Int64Type {
+		t.Errorf("SetGuessDataTypeLen(0): expected two Int64 columns of two rows, got %v, error %v", iod.SeriesMeta, iod.Error)
 	}
 }

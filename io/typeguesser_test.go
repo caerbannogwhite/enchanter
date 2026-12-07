@@ -1,6 +1,7 @@
 package io
 
 import (
+	"io"
 	"testing"
 	"time"
 
@@ -582,7 +583,7 @@ type mockRowDataProvider struct {
 
 func (m *mockRowDataProvider) Read() ([]string, error) {
 	if m.pos >= len(m.data) {
-		return nil, nil // EOF
+		return nil, io.EOF
 	}
 	row := m.data[m.pos]
 	m.pos++

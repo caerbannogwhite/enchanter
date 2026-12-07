@@ -3,6 +3,7 @@ package io
 import (
 	"bufio"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -106,6 +107,20 @@ func (r *CsvReader) Read() *IoData {
 	return r.readCsv()
 }
 
+// csvRows reads the rows of a CSV file. A row with more or fewer fields than the
+// first one is an error: there is no way to tell which of its fields belong to
+// which column.
+type csvRows struct{ *csv.Reader }
+
+func (r csvRows) Read() ([]string, error) {
+	record, err := r.Reader.Read()
+	if errors.Is(err, csv.ErrFieldCount) {
+		line, _ := r.FieldPos(0)
+		err = fmt.Errorf("line %d: %w: expected %d, got %d", line, csv.ErrFieldCount, r.FieldsPerRecord, len(record))
+	}
+	return record, err
+}
+
 // readCsv reads a CSV file and returns a IoData.
 func (r *CsvReader) readCsv() *IoData {
 
@@ -140,9 +155,8 @@ func (r *CsvReader) readCsv() *IoData {
 	}
 
 	// Initialize CSV reader
-	csvReader := csv.NewReader(r.reader)
+	csvReader := csvRows{csv.NewReader(r.reader)}
 	csvReader.Comma = r.delimiter
-	csvReader.FieldsPerRecord = -1
 
 	// Read header if present
 	var seriesMeta []SeriesMeta
@@ -159,8 +173,11 @@ func (r *CsvReader) readCsv() *IoData {
 	}
 
 	series, err := readRowData(csvReader, r.nullValues, r.guessDataTypeLen, r.rows, r.schema, r.ctx)
+	if err == nil && r.header {
+		series, err = matchHeader(series, len(seriesMeta), r.ctx)
+	}
 	if err != nil {
-		return &IoData{Error: err}
+		return &IoData{Error: fmt.Errorf("readCsv: %w", err)}
 	}
 
 	// Generate names if not present
