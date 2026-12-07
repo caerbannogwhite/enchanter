@@ -231,3 +231,17 @@ func TestFrame_ManyGoroutines(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// Join does not write into the slice of names it is given. When it gets no
+// names, it looks for them itself and used to put them into the room of the
+// slice.
+func TestJoin_LeavesTheNamesAlone(t *testing.T) {
+	df := threeColumns(enchanter.NewContext())
+	names := []string{"mine"}
+	if res := df.Join(JoinInner, df, names[:0]...); res.Err() != nil {
+		t.Fatal(res.Err())
+	}
+	if names[0] != "mine" {
+		t.Errorf("the slice of the caller changed to %v", names)
+	}
+}

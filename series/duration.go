@@ -185,6 +185,9 @@ func (s Durations) Cast(t meta.BaseType) Series {
 			ctx:        s.ctx,
 		}
 
+	case meta.DurationType:
+		return s.Copy()
+
 	default:
 		return Errors{fmt.Sprintf("Durations.Cast: invalid type %T", t)}
 	}

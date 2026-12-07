@@ -617,6 +617,7 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 
 	// CASE: on is empty -> use all columns with the same name
 	if len(on) == 0 {
+		on = nil // the slice of the caller can have room behind it
 		for _, name := range df.Names() {
 			if other.ColIndex(name) != -1 {
 				on = append(on, name)

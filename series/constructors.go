@@ -3,6 +3,7 @@ package series
 import (
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/caerbannogwhite/enchanter"
@@ -26,7 +27,7 @@ func NewSeries(data interface{}, nullMask []bool, makeCopy bool, memOpt bool, ct
 		if nullMask != nil && len(nullMask) != 1 {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length 1", len(nullMask))}
 		}
-		return NewSeriesBool([]bool{data}, nil, false, ctx)
+		return NewSeriesBool([]bool{data}, nullMask, false, ctx)
 	case []bool:
 		if nullMask != nil && len(nullMask) != len(data) {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length %d", len(nullMask), len(data))}
@@ -47,7 +48,7 @@ func NewSeries(data interface{}, nullMask []bool, makeCopy bool, memOpt bool, ct
 		if nullMask != nil && len(nullMask) != 1 {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length 1", len(nullMask))}
 		}
-		return NewSeriesInt([]int{data}, nil, false, ctx)
+		return NewSeriesInt([]int{data}, nullMask, false, ctx)
 	case []int:
 		if nullMask != nil && len(nullMask) != len(data) {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length %d", len(nullMask), len(data))}
@@ -68,7 +69,7 @@ func NewSeries(data interface{}, nullMask []bool, makeCopy bool, memOpt bool, ct
 		if nullMask != nil && len(nullMask) != 1 {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length 1", len(nullMask))}
 		}
-		return NewSeriesInt64([]int64{data}, nil, false, ctx)
+		return NewSeriesInt64([]int64{data}, nullMask, false, ctx)
 	case []int64:
 		if nullMask != nil && len(nullMask) != len(data) {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length %d", len(nullMask), len(data))}
@@ -89,7 +90,7 @@ func NewSeries(data interface{}, nullMask []bool, makeCopy bool, memOpt bool, ct
 		if nullMask != nil && len(nullMask) != 1 {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length 1", len(nullMask))}
 		}
-		return NewSeriesFloat64([]float64{data}, nil, false, ctx)
+		return NewSeriesFloat64([]float64{data}, nullMask, false, ctx)
 	case []float64:
 		if nullMask != nil && len(nullMask) != len(data) {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length %d", len(nullMask), len(data))}
@@ -110,7 +111,7 @@ func NewSeries(data interface{}, nullMask []bool, makeCopy bool, memOpt bool, ct
 		if nullMask != nil && len(nullMask) != 1 {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length 1", len(nullMask))}
 		}
-		return NewSeriesString([]string{data}, nil, false, ctx)
+		return NewSeriesString([]string{data}, nullMask, false, ctx)
 	case []string:
 		if nullMask != nil && len(nullMask) != len(data) {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length %d", len(nullMask), len(data))}
@@ -131,7 +132,7 @@ func NewSeries(data interface{}, nullMask []bool, makeCopy bool, memOpt bool, ct
 		if nullMask != nil && len(nullMask) != 1 {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length 1", len(nullMask))}
 		}
-		return NewSeriesTime([]time.Time{data}, nil, false, ctx)
+		return NewSeriesTime([]time.Time{data}, nullMask, false, ctx)
 	case []time.Time:
 		if nullMask != nil && len(nullMask) != len(data) {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length %d", len(nullMask), len(data))}
@@ -152,7 +153,7 @@ func NewSeries(data interface{}, nullMask []bool, makeCopy bool, memOpt bool, ct
 		if nullMask != nil && len(nullMask) != 1 {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length 1", len(nullMask))}
 		}
-		return NewSeriesDuration([]time.Duration{data}, nil, false, ctx)
+		return NewSeriesDuration([]time.Duration{data}, nullMask, false, ctx)
 	case []time.Duration:
 		if nullMask != nil && len(nullMask) != len(data) {
 			return Errors{fmt.Sprintf("NewSeries: null mask length %d does not match data length %d", len(nullMask), len(data))}
@@ -203,7 +204,7 @@ func NewSeriesBool(data []bool, nullMask []bool, makeCopy bool, ctx *enchanter.C
 	if nullMask != nil {
 		isNullable = true
 		if len(nullMask) < len(data) {
-			nullMask = append(nullMask, make([]bool, len(data)-len(nullMask))...)
+			nullMask = append(slices.Clip(nullMask), make([]bool, len(data)-len(nullMask))...)
 		} else if len(nullMask) > len(data) {
 			nullMask = nullMask[:len(data)]
 		}
@@ -238,7 +239,7 @@ func NewSeriesInt(data []int, nullMask []bool, makeCopy bool, ctx *enchanter.Con
 	if nullMask != nil {
 		isNullable = true
 		if len(nullMask) < len(data) {
-			nullMask = append(nullMask, make([]bool, len(data)-len(nullMask))...)
+			nullMask = append(slices.Clip(nullMask), make([]bool, len(data)-len(nullMask))...)
 		} else if len(nullMask) > len(data) {
 			nullMask = nullMask[:len(data)]
 		}
@@ -273,7 +274,7 @@ func NewSeriesInt64(data []int64, nullMask []bool, makeCopy bool, ctx *enchanter
 	if nullMask != nil {
 		isNullable = true
 		if len(nullMask) < len(data) {
-			nullMask = append(nullMask, make([]bool, len(data)-len(nullMask))...)
+			nullMask = append(slices.Clip(nullMask), make([]bool, len(data)-len(nullMask))...)
 		} else if len(nullMask) > len(data) {
 			nullMask = nullMask[:len(data)]
 		}
@@ -308,7 +309,7 @@ func NewSeriesFloat64(data []float64, nullMask []bool, makeCopy bool, ctx *encha
 	if nullMask != nil {
 		isNullable = true
 		if len(nullMask) < len(data) {
-			nullMask = append(nullMask, make([]bool, len(data)-len(nullMask))...)
+			nullMask = append(slices.Clip(nullMask), make([]bool, len(data)-len(nullMask))...)
 		} else if len(nullMask) > len(data) {
 			nullMask = nullMask[:len(data)]
 		}
@@ -343,7 +344,7 @@ func NewSeriesString(data []string, nullMask []bool, makeCopy bool, ctx *enchant
 	if nullMask != nil {
 		isNullable = true
 		if len(nullMask) < len(data) {
-			nullMask = append(nullMask, make([]bool, len(data)-len(nullMask))...)
+			nullMask = append(slices.Clip(nullMask), make([]bool, len(data)-len(nullMask))...)
 		} else if len(nullMask) > len(data) {
 			nullMask = nullMask[:len(data)]
 		}
@@ -376,7 +377,12 @@ func NewSeriesString(data []string, nullMask []bool, makeCopy bool, ctx *enchant
 	}
 }
 
-// Build a String Series from a slice of pointers to strings, if nullMask is nil then the series is not nullable
+// Build a String Series from a slice of pointers to strings, if nullMask is nil then the series is not nullable.
+//
+// Equal strings must have equal pointers. Without makeCopy the series uses the
+// slice as it is, so the pointers must come from the StringPool of the context,
+// also for the null elements. With makeCopy any pointers will do, and a null
+// element can have a nil pointer.
 func NewSeriesStringFromPtrs(data []*string, nullMask []bool, makeCopy bool, ctx *enchanter.Context) Strings {
 	if ctx == nil {
 		fmt.Fprintln(os.Stderr, "WARNING: NewSeriesStringFromPtrs: context is nil")
@@ -387,7 +393,7 @@ func NewSeriesStringFromPtrs(data []*string, nullMask []bool, makeCopy bool, ctx
 	if nullMask != nil {
 		isNullable = true
 		if len(nullMask) < len(data) {
-			nullMask = append(nullMask, make([]bool, len(data)-len(nullMask))...)
+			nullMask = append(slices.Clip(nullMask), make([]bool, len(data)-len(nullMask))...)
 		} else if len(nullMask) > len(data) {
 			nullMask = nullMask[:len(data)]
 		}
@@ -395,6 +401,18 @@ func NewSeriesStringFromPtrs(data []*string, nullMask []bool, makeCopy bool, ctx
 	} else {
 		isNullable = false
 		nullMask_ = make([]uint8, 0)
+	}
+
+	if makeCopy {
+		actualData := make([]*string, len(data))
+		for i, v := range data {
+			if nullMask != nil && nullMask[i] {
+				actualData[i] = ctx.StringPool.Put(enchanter.NA_TEXT)
+				continue
+			}
+			actualData[i] = ctx.StringPool.Put(*v)
+		}
+		data = actualData
 	}
 
 	return Strings{
@@ -416,7 +434,7 @@ func NewSeriesTime(data []time.Time, nullMask []bool, makeCopy bool, ctx *enchan
 	if nullMask != nil {
 		isNullable = true
 		if len(nullMask) < len(data) {
-			nullMask = append(nullMask, make([]bool, len(data)-len(nullMask))...)
+			nullMask = append(slices.Clip(nullMask), make([]bool, len(data)-len(nullMask))...)
 		} else if len(nullMask) > len(data) {
 			nullMask = nullMask[:len(data)]
 		}
@@ -452,7 +470,7 @@ func NewSeriesDuration(data []time.Duration, nullMask []bool, makeCopy bool, ctx
 	if nullMask != nil {
 		isNullable = true
 		if len(nullMask) < len(data) {
-			nullMask = append(nullMask, make([]bool, len(data)-len(nullMask))...)
+			nullMask = append(slices.Clip(nullMask), make([]bool, len(data)-len(nullMask))...)
 		} else if len(nullMask) > len(data) {
 			nullMask = nullMask[:len(data)]
 		}
