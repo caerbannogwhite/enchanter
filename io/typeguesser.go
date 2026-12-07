@@ -65,11 +65,14 @@ func (tb *typeBucket) losesData(t meta.BaseType) bool {
 	return numberCount+timeCount+tb.dataCount > 0
 }
 
+// infinityRegex matches an infinite number, as in +Inf, inf or -Infinity.
+var infinityRegex = regexp.MustCompile(`(?i)^[-+]?inf(inity)?$`)
+
 // holdsData returns if a cell must not become null when it has no value of the type
-// of its column. Such a cell has a digit in it, as in 1.234,5 or 31 Jan 2020. The
-// exception is what a spreadsheet shows for a division by zero.
+// of its column. Such a cell has a digit in it, as in 1.234,5 or 31 Jan 2020, or is an
+// infinite number. The exception is what a spreadsheet shows for a division by zero.
 func holdsData(cell string) bool {
-	return strings.ContainsAny(cell, "0123456789") && cell != "#DIV/0!"
+	return strings.ContainsAny(cell, "0123456789") && cell != "#DIV/0!" || infinityRegex.MatchString(cell)
 }
 
 type typeGuesser struct {
@@ -159,7 +162,7 @@ func (tg *typeGuesser) count(bucket *typeBucket, v string, nulls bool) {
 			return
 		}
 	}
-	if isInt || tg.floatRegex.MatchString(v) {
+	if isInt || tg.floatRegex.MatchString(v) || infinityRegex.MatchString(v) {
 		if _, err := strconv.ParseFloat(v, 64); err == nil && isInt {
 			bucket.bigCount++
 			return

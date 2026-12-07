@@ -57,6 +57,12 @@ func Test_Guess_NoDataIsLost(t *testing.T) {
 		{[]string{"1.5", "2.5", "3 %"}, meta.StringType, meta.StringType, []any{"1.5", "2.5", "3 %"}},
 		{[]string{"1.5", "#DIV/0!", "2"}, meta.StringType, meta.Float64Type, []any{1.5, nil, 2.0}}, // an error in a spreadsheet
 
+		// Infinite numbers, as Go, Python, R and Java write them.
+		{[]string{"10", "+Inf", "20"}, meta.Float64Type, meta.Float64Type, []any{10.0, math.Inf(1), 20.0}},
+		{[]string{"1.5", "-inf", "Inf", "-Infinity"}, meta.Float64Type, meta.Float64Type, []any{1.5, math.Inf(-1), math.Inf(1), math.Inf(-1)}},
+		{[]string{"inf", "info"}, meta.StringType, meta.StringType, []any{"inf", "info"}},
+		{[]string{"10", "20", "info"}, meta.StringType, meta.Int64Type, []any{int64(10), int64(20), nil}},
+
 		// Bools.
 		{[]string{"true", "F", "t", "NA"}, meta.StringType, meta.BoolType, []any{true, false, true, nil}},
 		{[]string{"true", "false", "true", "1"}, meta.StringType, meta.StringType, []any{"true", "false", "true", "1"}},
@@ -124,7 +130,7 @@ func Test_Guess_NaNUnderNulls(t *testing.T) {
 // when it was a number.
 func Test_Guess_CellsOfAnotherTypeLater(t *testing.T) {
 	for _, c := range []struct{ first, later string }{
-		{"10", "30.5"}, {"10", "99999999999999999999"}, {"1.5", "1.234,5"}, {"1.5", "1e999"},
+		{"10", "30.5"}, {"10", "+Inf"}, {"true", "-infinity"}, {"10", "99999999999999999999"}, {"1.5", "1.234,5"}, {"1.5", "1e999"},
 		{"true", "1"}, {"2020-01-31", "31 Jan 2020"}, {"2020-01-31", "2020-02-30"},
 	} {
 		for _, nullValues := range []bool{false, true} {
