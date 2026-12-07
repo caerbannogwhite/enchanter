@@ -34,7 +34,8 @@ const (
 )
 
 // NumericFormatter formats numbers. The floats of a column have the same number of decimal
-// digits. Whole numbers have all their digits.
+// digits. Only a float that is much smaller has more of them: next to 1.500, the number
+// 0.0000012 is 0.00000. Whole numbers have all their digits.
 type NumericFormatter struct {
 	maxWidth            int       // Maximum width required to print the number.
 	otherWidth          int       // The width of the nulls and the whole numbers.
@@ -148,7 +149,7 @@ func (f *NumericFormatter) Compute() {
 	var s string
 	for _, val := range f.values {
 		s = f.Format(1, val, false)
-		f.maxWidth = max(f.maxWidth, len(s))
+		f.maxWidth = max(f.maxWidth, utf8.RuneCountInString(s))
 	}
 
 	f.useLipGloss = useLipGloss
@@ -170,17 +171,17 @@ func (f *NumericFormatter) Push(val any) {
 	f.values = append(f.values, num)
 
 	if math.IsNaN(num) {
-		f.maxWidth = max(f.maxWidth, len(f.naText))
+		f.maxWidth = max(f.maxWidth, utf8.RuneCountInString(f.naText))
 		return
 	}
 
 	if math.IsInf(num, 1) {
-		f.maxWidth = max(f.maxWidth, len(f.infText))
+		f.maxWidth = max(f.maxWidth, utf8.RuneCountInString(f.infText))
 		return
 	}
 
 	if math.IsInf(num, -1) {
-		f.maxWidth = max(f.maxWidth, len(f.infText)+1)
+		f.maxWidth = max(f.maxWidth, utf8.RuneCountInString(f.infText)+1)
 		f.hasNegative = true
 		return
 	}
