@@ -1,8 +1,11 @@
 package io
 
 import (
+	"bytes"
+	"encoding/csv"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -415,5 +418,80 @@ func Test_IoCsv_OverwriteTruncatesFile(t *testing.T) {
 	}
 	if want := "value\nfresh\n"; string(got) != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// What the CSV writer writes comes back the same from encoding/csv: names and
+// cells, for every delimiter, line ending and quoting mode. CsvQuotingNone is
+// left out, because it cannot write text with a delimiter in it.
+func Test_IoCsv_WriteQuotesWhatNeedsIt(t *testing.T) {
+	// encoding/csv reads a \r\n inside quotes as \n, so it is not in the list.
+	texts := []string{"plain", "a,b", "a;b", "a\tb", "a|b", `say "hi"`, `"`, `""`, "two\nlines", "\n", "cr\rhere", " lead", "trail ", "", `C:\x`}
+
+	for _, quoting := range []CsvQuotingType{CsvQuotingNeeded, CsvQuotingAll, CsvQuotingNonNumeric} {
+		for _, eol := range []string{"\n", "\r\n"} {
+			for _, delimiter := range []rune{',', ';', '\t', '|'} {
+				iod := NewIoData(ctx)
+				want := [][]string{{}}
+				for range texts {
+					want = append(want, []string{})
+				}
+				for _, name := range texts {
+					iod.AddSeries(series.NewSeriesString(texts, nil, true, ctx), SeriesMeta{Name: name})
+					want[0] = append(want[0], name)
+					for i, text := range texts {
+						want[i+1] = append(want[i+1], text)
+					}
+				}
+
+				var b bytes.Buffer
+				if err := iod.ToCsv().SetQuoting(quoting).SetEol(eol).SetDelimiter(delimiter).SetWriter(&b).Write(); err != nil {
+					t.Fatal(err)
+				}
+				reader := csv.NewReader(&b)
+				reader.Comma = delimiter
+				if got, err := reader.ReadAll(); err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("quoting %d, line ending %q, delimiter %q: error %v\nexpected %q\ngot      %q", quoting, eol, delimiter, err, want, got)
+				}
+			}
+		}
+	}
+}
+
+// A row with a single empty cell is not an empty line, which readers skip.
+func Test_IoCsv_WriteSingleColumnWithEmptyCells(t *testing.T) {
+	iod := NewIoData(ctx)
+	iod.AddSeries(series.NewSeriesString([]string{"a", "", "x", "b"}, []bool{false, false, true, false}, false, ctx), SeriesMeta{Name: "s"})
+
+	var b bytes.Buffer
+	if err := iod.ToCsv().SetNaText("").SetEol("\n").SetWriter(&b).Write(); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"s"}, {"a"}, {""}, {""}, {"b"}}
+	if got, err := csv.NewReader(&b).ReadAll(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("expected %q, got %q, error %v", want, got, err)
+	}
+}
+
+// Quotes are added only where they are needed or asked for.
+func Test_IoCsv_WriteQuotingModes(t *testing.T) {
+	iod := NewIoData(ctx)
+	iod.AddSeries(series.NewSeriesString([]string{"x", "a,b", "y"}, []bool{false, false, true}, false, ctx), SeriesMeta{Name: "text"})
+	iod.AddSeries(series.NewSeriesFloat64([]float64{1.5, -2, 3}, nil, false, ctx), SeriesMeta{Name: "number"})
+	iod.AddSeries(series.NewSeriesBool([]bool{true, false, true}, nil, false, ctx), SeriesMeta{Name: "flag"})
+
+	for quoting, want := range map[CsvQuotingType]string{
+		CsvQuotingNone:       "text,number,flag\nx,1.5,true\na,b,-2,false\nNa,3,true\n",
+		CsvQuotingNeeded:     "text,number,flag\nx,1.5,true\n\"a,b\",-2,false\nNa,3,true\n",
+		CsvQuotingAll:        "text,number,flag\n\"x\",\"1.5\",\"true\"\n\"a,b\",\"-2\",\"false\"\nNa,\"3\",\"true\"\n",
+		CsvQuotingNonNumeric: "text,number,flag\n\"x\",1.5,\"true\"\n\"a,b\",-2,\"false\"\nNa,3,\"true\"\n",
+	} {
+		var b bytes.Buffer
+		if err := iod.ToCsv().SetQuoting(quoting).SetEol("\n").SetWriter(&b).Write(); err != nil {
+			t.Fatal(err)
+		}
+		if got := b.String(); got != want {
+			t.Errorf("quoting %d:\nexpected %q\ngot      %q", quoting, want, got)
+		}
 	}
 }

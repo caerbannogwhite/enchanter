@@ -184,12 +184,22 @@ func (r *CsvReader) readCsv() *IoData {
 	}
 }
 
+// CsvQuotingType says which cells the CSV writer puts between quotes. Text with
+// a delimiter, a quote or a line break in it, and a column name with one of
+// these, gets quotes in every mode except CsvQuotingNone.
 type CsvQuotingType int
 
 const (
+	// CsvQuotingNone never adds quotes. Text with a delimiter, a quote or a line
+	// break in it gives a file that cannot be read back.
 	CsvQuotingNone CsvQuotingType = iota
+	// CsvQuotingAll puts every cell between quotes, except the nulls.
 	CsvQuotingAll
+	// CsvQuotingNeeded adds quotes only where they are needed. This is the
+	// default.
 	CsvQuotingNeeded
+	// CsvQuotingNonNumeric puts the cells of all columns that are not numeric
+	// between quotes, except the nulls.
 	CsvQuotingNonNumeric
 )
 
@@ -394,15 +404,49 @@ func (b *csvWriteBuf) flush() error {
 func (w *CsvWriter) writeCsv() error {
 	buf := newCsvWriteBuf(w.writer)
 
+	// Text with one of these bytes in it cannot be read without quotes.
+	var special [256]bool
+	for _, b := range []byte(string(w.delimiter) + w.quote + w.eol + "\r\n") {
+		special[b] = true
+	}
+	needsQuotes := func(text string) bool {
+		for i := 0; i < len(text); i++ {
+			if special[text[i]] {
+				return true
+			}
+		}
+		// A row with a single empty cell would be an empty line, which readers
+		// skip.
+		return text == "" && len(w.ioData.Series) == 1
+	}
+
+	field := func(text string, quoted bool) {
+		if w.quoting != CsvQuotingNone && (quoted || needsQuotes(text)) {
+			text = w.quote + strings.ReplaceAll(text, w.quote, w.quote+w.quote) + w.quote
+		}
+		buf.writeString(text)
+	}
+
 	if w.header {
 		for i, meta := range w.ioData.SeriesMeta {
 			if i > 0 {
 				buf.writeRune(w.delimiter)
 			}
-			buf.writeString(meta.Name)
+			field(meta.Name, false)
 		}
 
 		buf.writeString(w.eol)
+	}
+
+	// The columns whose cells get quotes even when they do not need them.
+	quoted := make([]bool, len(w.ioData.Series))
+	for j, s := range w.ioData.Series {
+		switch w.quoting {
+		case CsvQuotingAll:
+			quoted[j] = true
+		case CsvQuotingNonNumeric:
+			quoted[j] = s.Type() != meta.Float64Type && s.Type() != meta.Int64Type && s.Type() != meta.IntType
+		}
 	}
 
 	for i := 0; i < w.ioData.NRows(); i++ {
@@ -412,36 +456,9 @@ func (w *CsvWriter) writeCsv() error {
 			}
 
 			if s.IsNull(i) {
-				buf.writeString(w.naText)
+				field(w.naText, false)
 			} else {
-				switch w.quoting {
-				case CsvQuotingNone:
-					buf.writeString(s.GetAsString(i))
-
-				case CsvQuotingAll:
-					buf.writeString(w.quote + s.GetAsString(i) + w.quote)
-
-				case CsvQuotingNeeded:
-					str := s.GetAsString(i)
-					if strings.Contains(str, w.quote) {
-						str = strings.ReplaceAll(str, w.quote, w.quote+w.quote)
-						buf.writeString(w.quote + str + w.quote)
-					} else if strings.Contains(str, string(w.delimiter)) || strings.Contains(str, w.eol) {
-						buf.writeString(w.quote + str + w.quote)
-					} else {
-						buf.writeString(str)
-					}
-
-				case CsvQuotingNonNumeric:
-					if s.Type() == meta.Float64Type || s.Type() == meta.Int64Type || s.Type() == meta.IntType {
-						buf.writeString(s.GetAsString(i))
-					} else {
-						buf.writeString(w.quote + s.GetAsString(i) + w.quote)
-					}
-
-				default:
-					return fmt.Errorf("writeCsv: invalid quoting type")
-				}
+				field(s.GetAsString(i), quoted[j])
 			}
 		}
 
