@@ -64,9 +64,9 @@ Megan,26,55.0,F,IT,3`
 // ├────────────┼──────────┼─────────────┼──────────────┼───────┤
 // │ String     │ Float64  │ Float64     │ Float64      │ Int64 │
 // ├────────────┼──────────┼─────────────┼──────────────┼───────┤
-// │ HR         │    29.00 │       90.00 │       0.5000 │ 2.000 │
-// │ IT         │    25.00 │       85.00 │       0.2000 │ 5.000 │
-// │ Business   │    27.00 │       65.00 │       0.5000 │ 2.000 │
+// │ Business   │    27.00 │       65.00 │       0.5000 │     2 │
+// │ HR         │    29.00 │       90.00 │       0.5000 │     2 │
+// │ IT         │    25.00 │       85.00 │       0.2000 │     5 │
 // ╰────────────┴──────────┴─────────────┴──────────────┴───────╯
 ```
 
@@ -78,7 +78,7 @@ documentation on [pkg.go.dev](https://pkg.go.dev/github.com/caerbannogwhite/ench
 | Format              | Read | Write | Notes                                    |
 | ------------------- | :--: | :---: | ---------------------------------------- |
 | CSV                 |  ✅  |  ✅   | delimiter, header, type guessing         |
-| Parquet             |  ✅  |  ✅   | via Apache Arrow; types + nulls preserved |
+| Parquet             |  ✅  |  ✅   | via Apache Arrow; keeps types and nulls   |
 | Arrow IPC (Feather) |  ✅  |  ✅   |                                          |
 | XPT (SAS transport) |  ✅  |  ✅   | reads versions 5–9, writes version 5     |
 | XLSX                |  ✅  |  ✅   |                                          |
@@ -100,6 +100,15 @@ df2 := dataframe.ReadParquet(ctx).
 
 See [examples/parquet](examples/parquet/main.go) for a runnable version.
 
+CSV and XLSX files do not name the types of their columns. The first 1000 rows
+decide them, and a later cell of another type is an error that names the line.
+The documentation of `io.CsvReader` has the rules. `SetSchema` sets the types
+instead. With `SetNullValues(true)`, empty cells and texts such as `NA` are nulls
+in columns of numbers, bools and times.
+
+A writer returns an error for data that its format cannot hold, such as a
+duration in a Parquet file. A file that exists is not changed then.
+
 ### Apache Arrow interop
 
 Every series can produce an Arrow array and every DataFrame an Arrow record
@@ -118,11 +127,15 @@ Conversion notes:
 - Enchanter null masks map onto Arrow validity bitmaps in both directions.
 - `series.ArrowArrayToSeries` accepts more Arrow types than Enchanter has
   series types (all integer widths, Float32, Date32/64, every timestamp
-  unit, LargeString, ...) and funnels them onto the native types: integers
-  normalize to int64, timestamps to `time.Time` in UTC.
+  unit, LargeString, ...) and converts them to these: int8, int16, int32, uint8
+  and uint16 become `Ints`, all other integers `Int64s`, and timestamps
+  `time.Time` in UTC. A number that does not fit, such as a uint64 above the
+  largest int64, is an error.
+- `Ints` become int64, so they come back as `Int64s`.
 - A time column becomes a timestamp in nanoseconds without a time zone. Dates
   before 1677 and after 2262 do not fit in nanoseconds. A column with such a
-  date becomes a timestamp in microseconds.
+  date becomes a timestamp in microseconds, and all its times lose the digits
+  after the microsecond.
 - Conversions are materialized copies — no reference to the source Arrow
   memory is retained, so you may release inputs immediately.
 - Releasing values returned to you is optional under GC-backed allocators

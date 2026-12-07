@@ -106,6 +106,11 @@ func (r *ArrowIPCReader) Read() *IoData {
 
 ////////////////////////			ARROW IPC WRITER
 
+// ArrowIPCWriter writes an Arrow IPC file, which is also called Feather. A column of Ints is
+// written as int64 and comes back as Int64s. Times are written in UTC, in nanoseconds. When a
+// time of the column is before 1677 or after 2262, the unit is the microsecond.
+//
+// Write returns an error for text that is not valid UTF-8 and for years after 294246.
 type ArrowIPCWriter struct {
 	iod   *IoData
 	path  string

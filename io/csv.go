@@ -85,8 +85,8 @@ func (r *CsvReader) SetPath(path string) *CsvReader {
 // SetNullValues sets if bools, numbers and times can be null. The default is false,
 // and a column of numbers with an empty cell is read as text. With true, a cell that
 // does not have the type of its column becomes null, such as an empty cell, NA or
-// unknown between numbers. A cell with a digit in it holds data and never becomes
-// null. Text is never null.
+// unknown between numbers. A cell with a digit in it and an infinite number hold data
+// and never become null. Text is never null.
 func (r *CsvReader) SetNullValues(nullValues bool) *CsvReader {
 	r.nullValues = nullValues
 	return r

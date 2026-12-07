@@ -242,9 +242,10 @@ func Test_IoWriters_TruncateOnOverwrite(t *testing.T) {
 	}
 }
 
-// Data that carries an error is not written. This is the state of a DataFrame
-// after a failed step, such as Select with a misspelled name. Writing it would
-// replace the file with an empty one and report success.
+// Data that carries an error is not written. A DataFrame has an error after a failed
+// step, such as Select with a misspelled name, and still has the columns from before
+// that step. These were written, and Write reported a success. After a failed read the
+// file was replaced by an empty one.
 func Test_IoWriters_RefuseDataWithAnError(t *testing.T) {
 	want := errors.New("column not found")
 	const original = "previous contents"

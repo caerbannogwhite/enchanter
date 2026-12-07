@@ -629,6 +629,9 @@ func (r *ParquetReader) Read() DataFrame {
 
 // ParquetWriter writes Parquet data from a DataFrame. Create one with WriteParquet,
 // configure it with the Set methods, then call Write.
+//
+// A column of Ints comes back as Int64s. Durations are an error, because Parquet has
+// no type for them.
 type ParquetWriter struct {
 	writer *encio.ParquetWriter
 }
@@ -678,6 +681,8 @@ func (r *ArrowIPCReader) Read() DataFrame {
 
 // ArrowIPCWriter writes Arrow IPC data from a DataFrame. Create one with WriteArrowIPC,
 // configure it with the Set methods, then call Write.
+//
+// A column of Ints comes back as Int64s.
 type ArrowIPCWriter struct {
 	writer *encio.ArrowIPCWriter
 }

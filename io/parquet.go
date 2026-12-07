@@ -116,6 +116,12 @@ func multiChunkToSeries(chunks []arrow.Array, ctx *enchanter.Context) series.Ser
 
 ////////////////////////			PARQUET WRITER
 
+// ParquetWriter writes a Parquet file. A column of Ints is written as int64 and comes back
+// as Int64s. Times are written in UTC, in nanoseconds. When a time of the column is before
+// 1677 or after 2262, the unit is the microsecond.
+//
+// Write returns an error for data that the file cannot hold: durations, text that is not
+// valid UTF-8, and years after 294246.
 type ParquetWriter struct {
 	iod   *IoData
 	path  string
