@@ -230,11 +230,16 @@ func (s Int64s) extend(data []int64, nullable bool, nulls []uint8) Series {
 	if nullable {
 		s = s.MakeNullable().(Int64s)
 	}
-	if len(data) == 0 {
-		return s.Copy()
-	}
 
 	n := len(s.data)
+	if len(data) == 0 {
+		if s.tail == nil { // not made by Append, so it can be in use elsewhere
+			s = s.Copy().(Int64s)
+			s.tail = utils.NewTail(n)
+		}
+		return s
+	}
+
 	if !s.tail.Claim(n, n+len(data)) {
 		s.data = slices.Clip(s.data) // without capacity, append copies
 		s.nullMask = copyMask(s.nullMask)

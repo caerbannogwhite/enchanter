@@ -247,6 +247,41 @@ func Test_Append_SliceToNullable(t *testing.T) {
 	}
 }
 
+// Only the first of several calls of Append copies the series. This also holds
+// when there is nothing to add: a loop that appends many chunks can have empty
+// ones.
+func Test_Append_NothingDoesNotCopy(t *testing.T) {
+	storage := func(s Series) uintptr { return reflect.ValueOf(s).FieldByName("data").Pointer() }
+
+	for name, kind := range appendKinds() {
+		for how, nothing := range map[string]any{
+			"slice":          kind.values(nil),
+			"nullable slice": kind.nullables(nil, nil),
+			"series":         kind.series(nil, nil),
+			"NAs":            NewSeriesNA(0, ctx),
+		} {
+			s := kind.series([]int{1, 2, 3}, nil)
+			first := s.Append(nothing)
+			if storage(first) == storage(s) {
+				t.Errorf("%s, empty %s: the first call did not copy", name, how)
+			}
+			if next := first.Append(nothing); storage(next) != storage(first) {
+				t.Errorf("%s, empty %s: the second call copied", name, how)
+			}
+
+			// A value still goes behind the elements, for each of the two.
+			grown := first.Append(nothing).Append(kind.value(4)).Append(nothing).Append(kind.value(5))
+			other := first.Append(nothing).Append(kind.value(6))
+			if want, got := kind.series([]int{1, 2, 3, 4, 5}, nil).DataAsString(), grown.DataAsString(); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s, empty %s: expected %v, got %v", name, how, want, got)
+			}
+			if want, got := kind.series([]int{1, 2, 3, 6}, nil).DataAsString(), other.DataAsString(); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s, empty %s: expected %v, got %v", name, how, want, got)
+			}
+		}
+	}
+}
+
 // Goroutines that extend the same series each get their own element.
 func Test_Append_FromGoroutines(t *testing.T) {
 	for round := 0; round < 200; round++ {

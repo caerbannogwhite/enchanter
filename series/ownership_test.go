@@ -56,7 +56,7 @@ func methodArgs(method string, s Series) (args [][]any, ok bool) {
 		return [][]any{{operand}, {operand.TakeIndices([]int{0})}, {operand.Data()}, {NewSeriesNA(4, ctx)}}, true
 
 	case "Append":
-		return [][]any{{operand}, {operand.Get(0)}, {operand.Data()}, {NewSeriesNA(2, ctx)}}, true
+		return [][]any{{operand}, {operand.Get(0)}, {operand.Data()}, {NewSeriesNA(2, ctx)}, {operand.Slice(0, 0)}}, true
 
 	case "Cast":
 		for _, t := range []meta.BaseType{meta.BoolType, meta.IntType, meta.Int64Type, meta.Float64Type,
