@@ -374,12 +374,17 @@ func (s NAs) filterIntSlice(indexes []int, check bool) Series {
 	return NAs{size: len(indexes), ctx: s.ctx}
 }
 
+// Map returns the series as it is, because it has no values.
 func (s NAs) Map(f enchanter.MapFunc) Series {
 	return s
 }
 
+// MapNull returns the results of the function, which is called with nil and true for each
+// element of the series.
 func (s NAs) MapNull(f enchanter.MapFuncNull) Series {
-	return s
+	return mapSeries("NAs.MapNull", s, "", func(int) (any, bool) {
+		return f(nil, true)
+	})
 }
 
 type SeriesNAPartition struct {

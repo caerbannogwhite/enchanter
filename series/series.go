@@ -137,12 +137,13 @@ type Series interface {
 	// Map calls the function once for each element, in their order, and returns a
 	// series with its results. The first result decides the type of the series, and
 	// a result of another type is an error. The nulls stay null. The function is
-	// also called for them, with the value that is stored there.
+	// also called for them, with the value that is stored there. An NAs series has
+	// no values and stays as it is, without a call.
 	Map(f enchanter.MapFunc) Series
 
 	// MapNull is like Map, but the function also gets if the element is null, and
 	// returns if its result is null. The result for a null can be nil. The series
-	// must be nullable.
+	// must be nullable. The function gets nil for each element of an NAs series.
 	MapNull(f enchanter.MapFuncNull) Series
 
 	// Group the elements in the series.

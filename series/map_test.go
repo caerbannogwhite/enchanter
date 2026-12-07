@@ -145,11 +145,33 @@ func TestMap_ResultsThatDoNotFit(t *testing.T) {
 	}
 }
 
+// An NA series has no values, only nulls. MapNull can give them a value. It returned the series
+// as it was, without a call of the function.
+func TestMap_NAs(t *testing.T) {
+	s := NewSeriesNA(3, enchanter.NewContext())
+	mapped := s.Map(func(v any) any { t.Errorf("Map: a call with %v", v); return 1 })
+	if mapped.Type() != meta.NullType || mapped.Len() != 3 {
+		t.Errorf("Map: expected 3 nulls, got %v of type %v", mapped.DataAsString(), mapped.Type())
+	}
+
+	calls := 0
+	mapped = s.MapNull(func(v any, isNull bool) (any, bool) {
+		if v != nil || !isNull {
+			t.Errorf("MapNull: expected a call with nil and true, got %v and %v", v, isNull)
+		}
+		calls++
+		return calls, false
+	})
+	if got := mapped.Data(); calls != 3 || mapped.HasNull() || !reflect.DeepEqual(got, []int{1, 2, 3}) {
+		t.Errorf("MapNull: expected 1, 2, 3, got %v in %d calls", mapped.DataAsString(), calls)
+	}
+}
+
 // The function of MapNull can return nil for a null. It was an error for the first element
 // and a crash for the others.
 func TestMapNull_NilForANull(t *testing.T) {
 	ctx := enchanter.NewContext()
-	for _, s := range mapSources(ctx) {
+	for _, s := range append(mapSources(ctx), NewSeriesNA(3, ctx)) {
 		for type_, result := range mapResults {
 			for nils := 0; nils < 8; nils++ { // the bits say which results are nil
 				calls := 0
