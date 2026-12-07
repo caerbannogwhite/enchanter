@@ -1,0 +1,51 @@
+package dataframe
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/caerbannogwhite/enchanter"
+	"github.com/caerbannogwhite/enchanter/series"
+)
+
+// A join with a frame that has an error has that error. The right frame keeps
+// the rows from before its failed step, so a join that does not look at the
+// error returns rows that the step should have removed.
+func TestJoin_KeepsTheErrorOfTheRightFrame(t *testing.T) {
+	df := threeColumns(enchanter.NewContext())
+	right := df.Select("id", "price")
+	if right.Err() == nil {
+		t.Fatal("Select must fail: there is no column price")
+	}
+
+	for _, how := range []JoinType{JoinInner, JoinLeft, JoinRight, JoinOuter} {
+		res := df.Join(how, right, "id")
+		if res.Err() == nil {
+			t.Errorf("join type %v: no error, and the rows are %v", how, res.Records(true))
+		} else if !strings.Contains(res.Err().Error(), right.Err().Error()) {
+			t.Errorf("join type %v: expected the error %q, got %q", how, right.Err(), res.Err())
+		}
+	}
+}
+
+// A column that is an error gives its error to the frame, also when it is the
+// first column of the frame.
+func TestFrame_KeepsTheErrorOfAColumn(t *testing.T) {
+	ctx := enchanter.NewContext()
+	df := threeColumns(ctx)
+	col := df.Col("price")
+	message := col.(series.Errors).Err().Error()
+
+	for name, res := range map[string]DataFrame{
+		"AddSeries":                   df.AddSeries("new", col),
+		"AddSeries to an empty frame": NewDataFrame(ctx).AddSeries("new", col),
+		"Replace":                     df.Replace("v", col),
+		"Filter":                      df.Filter(col),
+	} {
+		if res.Err() == nil {
+			t.Errorf("%s: no error", name)
+		} else if !strings.Contains(res.Err().Error(), message) {
+			t.Errorf("%s: expected the error %q, got %q", name, message, res.Err())
+		}
+	}
+}

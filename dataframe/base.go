@@ -93,8 +93,13 @@ func (df DataFrame) ColIndex(name string) int {
 
 // AddSeries returns a frame with the given column added at the end. The column
 // is not copied: the frame and the caller share its storage.
-func (df DataFrame) AddSeries(name string, series series.Series) DataFrame {
+func (df DataFrame) AddSeries(name string, s series.Series) DataFrame {
 	if df.err != nil {
+		return df
+	}
+
+	if s, ok := s.(series.Errors); ok {
+		df.err = fmt.Errorf("DataFrame.AddSeries: %w", s.Err())
 		return df
 	}
 
@@ -103,8 +108,8 @@ func (df DataFrame) AddSeries(name string, series series.Series) DataFrame {
 		return df
 	}
 
-	if df.NCols() > 0 && series.Len() != df.NRows() {
-		df.err = fmt.Errorf("DataFrame.AddSeries: series length (%d) does not match dataframe length (%d)", series.Len(), df.NRows())
+	if df.NCols() > 0 && s.Len() != df.NRows() {
+		df.err = fmt.Errorf("DataFrame.AddSeries: series length (%d) does not match dataframe length (%d)", s.Len(), df.NRows())
 		return df
 	}
 
@@ -116,7 +121,7 @@ func (df DataFrame) AddSeries(name string, series series.Series) DataFrame {
 		df.tail = utils.NewTail(n + 1)
 	}
 	df.names = append(df.names, name)
-	df.series = append(df.series, series)
+	df.series = append(df.series, s)
 
 	return df
 }
@@ -251,6 +256,11 @@ func (df DataFrame) AddSeriesFromDurations(name string, data []time.Duration, nu
 // column is not copied: the frame and the caller share its storage.
 func (df DataFrame) Replace(name string, s series.Series) DataFrame {
 	if df.err != nil {
+		return df
+	}
+
+	if s, ok := s.(series.Errors); ok {
+		df.err = fmt.Errorf("DataFrame.Replace: %w", s.Err())
 		return df
 	}
 
@@ -440,6 +450,11 @@ func (df DataFrame) Filter(mask any) DataFrame {
 		return df
 	}
 
+	if mask, ok := mask.(series.Errors); ok {
+		df.err = fmt.Errorf("DataFrame.Filter: %w", mask.Err())
+		return df
+	}
+
 	var maskSeries series.Bools
 	if _, ok := mask.(series.Bools); ok {
 		maskSeries = mask.(series.Bools)
@@ -529,6 +544,11 @@ func (df DataFrame) Ungroup() DataFrame {
 // right rows come last, in the right frame's row order.
 func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame {
 	if df.err != nil {
+		return df
+	}
+
+	if other.err != nil {
+		df.err = fmt.Errorf("DataFrame.Join: error in the right dataframe: %w", other.err)
 		return df
 	}
 
