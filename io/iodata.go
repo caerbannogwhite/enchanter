@@ -179,7 +179,7 @@ func (iod *IoData) checkTexts(valid func(text string) bool, problem string) erro
 			continue
 		}
 		for i, text := range texts.Interned() {
-			if !valid(*text) && !texts.IsNull(i) {
+			if text != nil && !valid(*text) && !texts.IsNull(i) { // nil can be under a null
 				return fmt.Errorf("column '%s', row %d: the text %q %s", name, i, *text, problem)
 			}
 		}

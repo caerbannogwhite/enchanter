@@ -150,8 +150,8 @@ func writeHtml(ioData *IoData, writer io.Writer, naText, newLine, indent string,
 		return err
 	}
 
-	for _, meta := range ioData.SeriesMeta {
-		_, err = writer.Write([]byte(fmt.Sprintf("%s<th>%s</th>%s", indent5, html.EscapeString(meta.Name), newLine)))
+	for i := range ioData.Series {
+		_, err = writer.Write([]byte(fmt.Sprintf("%s<th>%s</th>%s", indent5, html.EscapeString(ioData.nameAt(i)), newLine)))
 		if err != nil {
 			return err
 		}

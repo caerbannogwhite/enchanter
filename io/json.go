@@ -305,7 +305,7 @@ func (w *JsonWriter) Write() error {
 	columns := make([]func(i int) any, len(w.ioData.Series))
 	names := map[string]bool{}
 	for j, s := range w.ioData.Series {
-		name := w.ioData.SeriesMeta[j].Name
+		name := w.ioData.nameAt(j)
 		if names[name] {
 			return fmt.Errorf("writeJson: there is more than one column '%s', a reader would keep only one of them", name)
 		}
@@ -384,7 +384,7 @@ func (w *JsonWriter) writeJson(writer io.Writer, columns []func(i int) any) erro
 	out.WriteString("{" + w.newLine)
 	for j, s := range w.ioData.Series {
 		out.WriteString(w.indent)
-		out.Write(text(w.ioData.SeriesMeta[j].Name))
+		out.Write(text(w.ioData.nameAt(j)))
 		out.WriteString(": {" + w.newLine)
 
 		for i := 0; i < s.Len(); i++ {

@@ -489,11 +489,11 @@ func (w *CsvWriter) writeCsv(out io.Writer) error {
 	}
 
 	if w.header {
-		for i, meta := range w.ioData.SeriesMeta {
+		for i := range w.ioData.Series {
 			if i > 0 {
 				buf.writeRune(w.delimiter)
 			}
-			field(meta.Name, false)
+			field(w.ioData.nameAt(i), false)
 		}
 
 		buf.writeString(w.eol)

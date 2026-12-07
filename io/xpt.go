@@ -722,16 +722,16 @@ func padRight(s string, length int) string {
 }
 
 // xptName returns the part of a name that fits into 8 bytes. It does not end inside a
-// character.
+// character or with a space, because the file has spaces after a short name.
 func xptName(name string) string {
-	if len(name) <= 8 {
-		return name
+	if len(name) > 8 {
+		end := 8
+		for end > 0 && !utf8.RuneStart(name[end]) {
+			end--
+		}
+		name = name[:end]
 	}
-	end := 8
-	for end > 0 && !utf8.RuneStart(name[end]) {
-		end--
-	}
-	return name[:end]
+	return strings.TrimRight(name, " ")
 }
 
 // xptLengths returns the number of bytes for each column in a row.
@@ -847,7 +847,7 @@ func (w *XptWriter) writeXpt(out io.Writer) error {
 
 		name := xptName(w.ioData.nameAt(i))
 		if other, ok := names[name]; ok {
-			return fmt.Errorf("the columns '%s' and '%s' have the same name in the file, '%s', because the format has 8 bytes for it",
+			return fmt.Errorf("the columns '%s' and '%s' have the same name in the file, '%s', because the format has 8 bytes for it and no spaces at the end",
 				other, w.ioData.nameAt(i), name)
 		}
 		names[name] = w.ioData.nameAt(i)

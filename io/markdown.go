@@ -180,9 +180,9 @@ func writeMarkDown(ioData *IoData, writer io.Writer, header, index bool, naText 
 			buff.WriteString(" |")
 		}
 
-		for _, col := range ioData.SeriesMeta {
+		for i := range ioData.Series {
 			// The stars have no meaning next to a space, or without a text between them.
-			if name := strings.TrimSpace(col.Name); name != "" {
+			if name := strings.TrimSpace(ioData.nameAt(i)); name != "" {
 				buff.WriteString("**" + markdownText(name) + "**")
 			}
 			buff.WriteString("|")

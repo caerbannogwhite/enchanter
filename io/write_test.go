@@ -3,6 +3,7 @@ package io
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -274,6 +275,58 @@ func Test_IoWriters_RefuseDataWithAnError(t *testing.T) {
 	}
 }
 
+// written returns the file that a writer makes, or its error.
+func written(t *testing.T, format string, iod *IoData) (string, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "file")
+	if err := pathWriters[format](iod, path); err != nil {
+		return "", err
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content), nil
+}
+
+// The text under a null does not matter. There can be no text at all, which was a crash in
+// the writers that only take valid UTF-8.
+func Test_IoWriters_TextUnderANull(t *testing.T) {
+	a, nulls := ctx.StringPool.Put("a"), []bool{false, true, false}
+	for format := range pathWriters {
+		iod := NewIoData(ctx)
+		iod.AddSeries(series.NewSeriesString([]string{"a", "b", "a"}, nulls, false, ctx), SeriesMeta{Name: "x"})
+		want, _ := written(t, format, iod)
+		for name, hidden := range map[string]*string{"no text": nil, "invalid UTF-8": ctx.StringPool.Put("caf\xe9")} {
+			iod := NewIoData(ctx)
+			iod.AddSeries(series.NewSeriesStringFromPtrs([]*string{a, hidden, a}, nulls, false, ctx), SeriesMeta{Name: "x"})
+			if got, err := written(t, format, iod); err != nil || len(got) != len(want) {
+				t.Errorf("%s, %s: expected a file with %d bytes, got %d, %v", format, name, len(want), len(got), err)
+			}
+		}
+	}
+}
+
+// A column without metadata is a column without a name. The JSON writer crashed, and in
+// the other text formats the first line had no cell for the column.
+func Test_IoWriters_ColumnsWithoutMetadata(t *testing.T) {
+	for format := range pathWriters {
+		for columns := 1; columns < 3; columns++ {
+			without, with := NewIoData(ctx), NewIoData(ctx)
+			for i := 0; i < columns; i++ {
+				s := series.NewSeriesInt64([]int64{1, 2}, nil, false, ctx)
+				without.Series = append(without.Series, s)
+				with.AddSeries(s, SeriesMeta{})
+			}
+			got, gotErr := written(t, format, without)
+			want, wantErr := written(t, format, with)
+			if fmt.Sprint(gotErr) != fmt.Sprint(wantErr) || len(got) != len(want) {
+				t.Errorf("%s, %d columns: expected %q, %v, got %q, %v", format, columns, truncateForMsg(want), wantErr, truncateForMsg(got), gotErr)
+			}
+		}
+	}
+}
+
 // A writer returns an error for data that its format cannot hold. The error says
 // where the problem is, and the file keeps its contents.
 func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
@@ -324,6 +377,8 @@ func Test_IoWriters_DataThatDoesNotFit(t *testing.T) {
 		{"xlsx", "a negative year", "bad", times(-1), []string{"'bad'", "row 1", "-1"}},
 		{"xlsx", "a year with five digits in UTC", "bad", one(after), []string{"'bad'", "row 1", "10000"}},
 		{"xlsx", "infinity", "bad", series.NewSeriesFloat64([]float64{1, 2, math.Inf(1)}, nil, false, ctx), []string{"'bad'", "row 2"}},
+
+		{"xpt", "a name that only has one more space", "good ", good, []string{"'good'", "'good '"}},
 
 		{"arrow", "text that is not UTF-8", "bad", text("a", "b", latin1), []string{"'bad'", "row 2"}},
 		{"arrow", "a year that does not fit in microseconds", "bad", times(294247), []string{"'bad'", "row 1", "294247"}},
