@@ -131,10 +131,12 @@ func (s Strings) DataAsString() []string {
 	return data
 }
 
-func atoBool(s string) (bool, error) {
-	trueRegex := regexp.MustCompile(`^[Tt]([Rr][Uu][Ee])?$`)
-	falseRegex := regexp.MustCompile(`^[Ff]([Aa][Ll][Ss][Ee])?$`)
+var (
+	trueRegex  = regexp.MustCompile(`^[Tt]([Rr][Uu][Ee])?$`)
+	falseRegex = regexp.MustCompile(`^[Ff]([Aa][Ll][Ss][Ee])?$`)
+)
 
+func atoBool(s string) (bool, error) {
 	if trueRegex.MatchString(s) {
 		return true, nil
 	} else if falseRegex.MatchString(s) {

@@ -79,6 +79,22 @@ func TestCast_NumbersThatDoNotFitInAnInt(t *testing.T) {
 	}
 }
 
+// The letters of true and false can be large or small, and the first one is enough. All other
+// texts are null. Two regular expressions were compiled for each text, so 100,000 of them took
+// almost a second.
+func TestCast_TextsToBools(t *testing.T) {
+	texts := []string{"true", "TRUE", "tRuE", "t", "T", "false", "FALSE", "f", "F", "", " true", "true\n", "tr", "yes", "1", "0", "fal\u017fe"}
+	s := NewSeriesString(texts, nil, true, enchanter.NewContext())
+	if got, want := castText(s, meta.BoolType), strings.Repeat("true, ", 5)+strings.Repeat("false, ", 4)+"Na, Na, Na, Na, Na, Na, Na, Na"; got != want {
+		t.Errorf("%q:\nexpected %s\ngot      %s", texts, want, got)
+	}
+
+	valid := s.Slice(0, 9)
+	if allocs := testing.AllocsPerRun(10, func() { valid.Cast(meta.BoolType) }); allocs > 20 {
+		t.Errorf("expected no allocations for each text, got %v for 9 texts", allocs)
+	}
+}
+
 // An int64 has the nanoseconds since 1970 for the years 1677 to 2262. The dates around them
 // became other dates: 9999-12-31 was the number of 1816-03-29.
 func TestCast_TimesThatDoNotFit(t *testing.T) {
