@@ -523,6 +523,7 @@ func (s Times) Map(f enchanter.MapFunc) Series {
 			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
+			timeFormat: s.timeFormat,
 		}
 
 	case time.Duration:
@@ -675,6 +676,7 @@ func (s Times) MapNull(f enchanter.MapFuncNull) Series {
 			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
+			timeFormat: s.timeFormat,
 		}
 
 	case time.Duration:

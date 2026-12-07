@@ -266,6 +266,18 @@ func generateOperation(info BuildInfo) []ast.Stmt {
 			Key:   &ast.Ident{Name: "ctx"},
 			Value: &ast.Ident{Name: fmt.Sprintf("%s.ctx", info.Op1VarName)},
 		})
+
+		// Times are printed in the format of the operand they come from
+		if resSeriesType == "Times" {
+			operand := info.Op1VarName
+			if info.Op1SeriesType != "Times" {
+				operand = info.Op2VarName
+			}
+			params = append(params, &ast.KeyValueExpr{
+				Key:   &ast.Ident{Name: "timeFormat"},
+				Value: &ast.Ident{Name: fmt.Sprintf("%s.timeFormat", operand)},
+			})
+		}
 	}
 
 	statements = append(statements, &ast.ReturnStmt{

@@ -161,7 +161,7 @@ func (s Durations) Add(other any) Series {
 			result := make([]time.Time, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
 			result[0] = o.data[0].Add(s.data[0])
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: o.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -169,7 +169,7 @@ func (s Durations) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = o.data[i].Add(s.data[0])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: o.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -177,7 +177,7 @@ func (s Durations) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = o.data[0].Add(s.data[i])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: o.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -185,7 +185,7 @@ func (s Durations) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = o.data[i].Add(s.data[i])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: o.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:

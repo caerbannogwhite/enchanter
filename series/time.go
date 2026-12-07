@@ -30,12 +30,17 @@ func (s Times) ArrowArray() arrow.Array {
 	return buildArrowTimestamp(s.ctx.Allocator, s.data, s.isNullable, s.nullMask)
 }
 
-// Get the time format of the series.
+// GetTimeFormat returns the format the elements are printed with. A series
+// without a format of its own uses the one of the context.
 func (s Times) GetTimeFormat() string {
+	if s.timeFormat == "" {
+		return s.ctx.GetDateTimeFormat()
+	}
 	return s.timeFormat
 }
 
-// Set the time format of the series.
+// SetTimeFormat returns the series with another format to print the elements
+// with. Operations on the result keep the format.
 func (s Times) SetTimeFormat(format string) Series {
 	s.timeFormat = format
 	return s
@@ -46,7 +51,7 @@ func (s Times) GetAsString(i int) string {
 	if s.isNullable && s.nullMask[i>>3]&(1<<uint(i%8)) != 0 {
 		return enchanter.NA_TEXT
 	}
-	return s.data[i].Format(s.timeFormat)
+	return s.data[i].Format(s.GetTimeFormat())
 }
 
 // Set the element at index i. The value v must be of type time.Time or NullableTime.
@@ -101,18 +106,19 @@ func (s Times) DataAsNullable() any {
 
 // Return the underlying data as a slice of strings.
 func (s Times) DataAsString() []string {
+	format := s.GetTimeFormat()
 	data := make([]string, len(s.data))
 	if s.isNullable {
 		for i, v := range s.data {
 			if s.IsNull(i) {
 				data[i] = enchanter.NA_TEXT
 			} else {
-				data[i] = v.Format(s.timeFormat)
+				data[i] = v.Format(format)
 			}
 		}
 	} else {
 		for i, v := range s.data {
-			data[i] = v.Format(s.timeFormat)
+			data[i] = v.Format(format)
 		}
 	}
 	return data
@@ -170,18 +176,19 @@ func (s Times) Cast(t meta.BaseType) Series {
 		}
 
 	case meta.StringType:
+		format := s.GetTimeFormat()
 		data := make([]*string, len(s.data))
 		if s.isNullable {
 			for i, v := range s.data {
 				if s.IsNull(i) {
 					data[i] = s.ctx.StringPool.Put(enchanter.NA_TEXT)
 				} else {
-					data[i] = s.ctx.StringPool.Put(v.Format(s.timeFormat))
+					data[i] = s.ctx.StringPool.Put(v.Format(format))
 				}
 			}
 		} else {
 			for i, v := range s.data {
-				data[i] = s.ctx.StringPool.Put(v.Format(s.timeFormat))
+				data[i] = s.ctx.StringPool.Put(v.Format(format))
 			}
 		}
 

@@ -161,7 +161,7 @@ func (s Times) Add(other any) Series {
 			result := make([]time.Time, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
 			result[0] = s.data[0].AddDate(o.data[0].Year(), int(o.data[0].Month()), o.data[0].Day())
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -169,7 +169,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[0].AddDate(o.data[i].Year(), int(o.data[i].Month()), o.data[i].Day())
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -177,7 +177,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].AddDate(o.data[0].Year(), int(o.data[0].Month()), o.data[0].Day())
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -185,7 +185,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].AddDate(o.data[i].Year(), int(o.data[i].Month()), o.data[i].Day())
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:
@@ -195,7 +195,7 @@ func (s Times) Add(other any) Series {
 			result := make([]time.Time, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
 			result[0] = s.data[0].Add(o.data[0])
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -203,7 +203,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[0].Add(o.data[i])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -211,7 +211,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].Add(o.data[0])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -219,7 +219,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].Add(o.data[i])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case NAs:
@@ -296,7 +296,7 @@ func (s Times) Sub(other any) Series {
 			result := make([]time.Time, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
 			result[0] = s.data[0].Add(-o.data[0])
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -304,7 +304,7 @@ func (s Times) Sub(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[0].Add(-o.data[i])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -312,7 +312,7 @@ func (s Times) Sub(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].Add(-o.data[0])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -320,7 +320,7 @@ func (s Times) Sub(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].Add(-o.data[i])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot subtract %s and %s", s.Type().String(), o.Type().String())}
 	case NAs:
@@ -775,7 +775,7 @@ func (s Times) Coalesce(other any) Series {
 			} else {
 				result[0] = s.data[0]
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -787,7 +787,7 @@ func (s Times) Coalesce(other any) Series {
 					result[i] = s.data[0]
 				}
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -799,7 +799,7 @@ func (s Times) Coalesce(other any) Series {
 					result[i] = s.data[i]
 				}
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -811,7 +811,7 @@ func (s Times) Coalesce(other any) Series {
 					result[i] = s.data[i]
 				}
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot coalesce %s and %s", s.Type().String(), o.Type().String())}
 	case NAs:
@@ -821,7 +821,7 @@ func (s Times) Coalesce(other any) Series {
 			result := make([]time.Time, resultSize)
 			resultNullMask := naOperandNullMask(s.isNullable, s.nullMask, true, resultSize)
 			result[0] = s.data[0]
-			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -829,7 +829,7 @@ func (s Times) Coalesce(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[0]
 			}
-			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -837,7 +837,7 @@ func (s Times) Coalesce(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i]
 			}
-			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -845,7 +845,7 @@ func (s Times) Coalesce(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i]
 			}
-			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot coalesce %s and %s", s.Type().String(), o.Type().String())}
 	default:
