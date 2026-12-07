@@ -258,11 +258,98 @@ func timeText(number string, kind numberKind, date1904 bool) string {
 	return t.Format("2006-01-02 15:04:05.999")
 }
 
+// openXlsx opens the file. The library drops the cells that are outside of the size that the
+// file gives for a sheet and for a row. The size is optional, and some programs write a wrong
+// one. So the library gets another size here.
+func openXlsx(path string) (*xlsx.File, error) {
+	in, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, err
+	}
+	defer in.Close()
+
+	var content bytes.Buffer
+	out := zip.NewWriter(&content)
+	for _, file := range in.File {
+		if strings.HasPrefix(file.Name, "xl/worksheets/") {
+			err = copyXlsxSheet(out, file)
+		} else {
+			err = out.Copy(file)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file.Name, err)
+		}
+	}
+	if err := out.Close(); err != nil {
+		return nil, err
+	}
+	return xlsx.OpenBinary(content.Bytes())
+}
+
+func copyXlsxSheet(out *zip.Writer, file *zip.File) error {
+	in, err := file.Open()
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	sheet, err := io.ReadAll(in)
+	if err != nil {
+		return err
+	}
+	part, err := out.CreateHeader(&zip.FileHeader{Name: file.Name, Method: zip.Store})
+	if err != nil {
+		return err
+	}
+	_, err = part.Write(withXlsxSize(sheet))
+	return err
+}
+
+var (
+	xlsxSheetData = regexp.MustCompile(`<(\w+:)?sheetData\b`)
+	xlsxRowNumber = regexp.MustCompile(`\sr\s*=\s*["'](\d+)`)
+	xlsxRowSpans  = regexp.MustCompile(`\sspans\s*=\s*("[^"]*"|'[^']*')`)
+)
+
+// withXlsxSize returns the XML of a sheet without the sizes of the rows, and with a second
+// dimension that has all rows. The library uses the last dimension, and only for the number
+// of rows.
+func withXlsxSize(sheet []byte) []byte {
+	start := xlsxSheetData.FindIndex(sheet)
+	if start == nil {
+		return sheet
+	}
+	// The names of all elements can have the same prefix.
+	rowTag := bytes.Replace(sheet[start[0]:start[1]], []byte("sheetData"), []byte("row"), 1)
+
+	var rows bytes.Buffer
+	count := 0
+	for rest := sheet[start[0]:]; ; {
+		before, after, found := bytes.Cut(rest, rowTag)
+		rows.Write(before)
+		if !found {
+			break
+		}
+		var attributes []byte
+		attributes, rest, _ = bytes.Cut(after, []byte(">"))
+
+		count++ // a row does not need to have a number
+		if number := xlsxRowNumber.FindSubmatch(attributes); number != nil {
+			n, _ := strconv.Atoi(string(number[1]))
+			count = max(count, n)
+		}
+
+		rows.Write(rowTag)
+		rows.Write(xlsxRowSpans.ReplaceAll(attributes, nil))
+		rows.WriteByte('>')
+	}
+	return slices.Concat(sheet[:start[0]], fmt.Appendf(nil, `<dimension ref="A1:A%d"/>`, count), rows.Bytes())
+}
+
 func readXlsx(
 	path string, sheet string, header, rows int, nullValues bool,
 	guessDataTypeLen int, schema *meta.Schema, ctx *enchanter.Context,
 ) ([]string, []series.Series, error) {
-	wb, err := xlsx.OpenFile(path)
+	wb, err := openXlsx(path)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -165,7 +165,8 @@ func Test_IoXlsx_ReadSizeOfTheTable(t *testing.T) {
 		},
 		"no names": {`<row r="1"><c r="A1" s="0"/></row>`, -1, []string{}, [][]any{}},
 	} {
-		iod := FromXlsx(ctx).SetPath(xlsxSheet(t, c.sheet)).SetSheet("s").SetRows(c.rows).SetNullValues(true).Read()
+		path := xlsxSheet(t, worksheet("", c.sheet, ""))
+		iod := FromXlsx(ctx).SetPath(path).SetSheet("s").SetRows(c.rows).SetNullValues(true).Read()
 		if iod.Error != nil {
 			t.Errorf("%s: %v", name, iod.Error)
 			continue
@@ -176,6 +177,64 @@ func Test_IoXlsx_ReadSizeOfTheTable(t *testing.T) {
 		}
 		if !reflect.DeepEqual(names, c.names) || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: expected %q with %v, got %q with %v", name, c.names, c.want, names, got)
+		}
+	}
+}
+
+// The attributes dimension and spans have the size of the sheet and of a row. They are
+// optional, and some programs write a wrong size. The cells outside of it were lost, or they
+// were in another column. A cell does not need to have its position either.
+func Test_IoXlsx_ReadWrongSize(t *testing.T) {
+	const rows = `<row r="1"><c r="A1"><v>10</v></c><c r="B1"><v>11</v></c><c r="C1"><v>12</v></c></row>` +
+		`<row r="2"><c r="A2"><v>20</v></c><c r="B2"><v>21</v></c><c r="C2"><v>22</v></c></row>` +
+		`<row r="4"><c r="A4"><v>40</v></c><c r="C4"><v>42</v></c></row>`
+	want := [][]any{{int64(20), nil, int64(40)}, {int64(21), nil, nil}, {int64(22), nil, int64(42)}}
+
+	spans := func(spans string) string { return strings.ReplaceAll(rows, `<row `, `<row spans="`+spans+`" `) }
+	dimension := func(ref string) string { return `<dimension ref="` + ref + `"/>` }
+	prefix := strings.NewReplacer(`</`, `</x:`, `<`, `<x:`, `xmlns=`, `xmlns:x=`)
+	noPositions := strings.NewReplacer(` r="1"`, ``, ` r="2"`, ``, ` r="A1"`, ``, ` r="B1"`, ``, ` r="C1"`, ``, ` r="A2"`, ``, ` r="B2"`, ``, ` r="C2"`, ``)
+
+	for name, sheet := range map[string]string{
+		"no size":                worksheet("", rows, ""),
+		"the right size":         worksheet(dimension("A1:C4"), spans("1:3"), ""),
+		"one cell":               worksheet(dimension("A1:A1"), rows, ""),
+		"one cell without range": worksheet(dimension("A1"), rows, ""),
+		"too few rows":           worksheet(dimension("A1:C2"), rows, ""),
+		"a start that is later":  worksheet(dimension("B2:C4"), rows, ""),
+		"two elements":           worksheet(`<dimension ref="A1:A1"></dimension><sheetViews/>`, rows, ""),
+		"narrow spans":           worksheet("", spans("1:1"), ""),
+		"spans at the end":       worksheet(dimension("A1:C4"), strings.ReplaceAll(rows, `"><c r="A`, `" spans='1:2'><c r="A`), ""),
+		"everything wrong":       worksheet(dimension("B1:B2"), spans("2:2"), ""),
+		"a prefix":               prefix.Replace(worksheet(dimension("A1:A1"), spans("1:1"), "")),
+		"lines":                  strings.ReplaceAll(worksheet(dimension("A1:A1"), spans("1:1"), ""), "><", ">\n  <"),
+		"other elements":         worksheet("", rows, `<rowBreaks count="1"><brk id="2"/></rowBreaks><colBreaks><brk id="1"/></colBreaks>`),
+		"no positions":           worksheet("", noPositions.Replace(rows), ""),
+		"no positions with size": worksheet(dimension("A1:A1"), noPositions.Replace(spans("1:1")), ""),
+		"a last row with a format": worksheet(
+			dimension("A1:C4"), rows+`<row r="1048575" hidden="1"></row><row r="1048576" hidden="1"/>`, "",
+		),
+	} {
+		iod := FromXlsx(ctx).SetPath(xlsxSheet(t, sheet)).SetSheet("s").SetNullValues(true).Read()
+		if iod.Error != nil || len(iod.Series) != 3 {
+			t.Errorf("%s: expected 3 columns, got %d, %v", name, len(iod.Series), iod.Error)
+			continue
+		}
+		for j, s := range iod.Series {
+			if got := elements(s); iod.SeriesMeta[j].Name != fmt.Sprint(10+j) || !reflect.DeepEqual(got, want[j]) {
+				t.Errorf("%s: expected %v in column %d, got %v in %s", name, want[j], 10+j, got, iod.SeriesMeta[j].Name)
+			}
+		}
+	}
+
+	for sheet, size := range map[string][2]int{
+		worksheet("", `<row><c><v>10</v></c></row><row><c><v>20</v></c></row><row><c><v>30</v></c></row>`, ""): {2, 1},
+		worksheet(dimension("A1"), "", ""):                                                   {0, 0},
+		strings.Replace(worksheet("", "", ""), "<sheetData></sheetData>", "<sheetData/>", 1): {0, 0},
+	} {
+		iod := FromXlsx(ctx).SetPath(xlsxSheet(t, sheet)).SetSheet("s").Read()
+		if iod.Error != nil || len(iod.Series) != size[1] || size[1] > 0 && iod.NRows() != size[0] {
+			t.Errorf("%s: expected %d columns with %d rows, got %v, %v", sheet, size[1], size[0], iod.Series, iod.Error)
 		}
 	}
 }
@@ -249,8 +308,14 @@ func xlsxNumbers(t *testing.T, date1904 bool, format string, numbers ...string) 
 	return xlsxParts(t, parts)
 }
 
-// xlsxSheet writes a sheet with the XML of its rows and returns the path of the file.
-func xlsxSheet(t *testing.T, rows string) string {
+// worksheet returns the XML of a sheet with these rows, and what comes before and after them.
+func worksheet(before, rows, after string) string {
+	return `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+		before + `<sheetData>` + rows + `</sheetData>` + after + `</worksheet>`
+}
+
+// xlsxSheet writes a file with the XML of a sheet and returns the path of the file.
+func xlsxSheet(t *testing.T, sheet string) string {
 	t.Helper()
 	file := xlsx.NewFile()
 	if _, err := file.AddSheet("s"); err != nil {
@@ -260,8 +325,7 @@ func xlsxSheet(t *testing.T, rows string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parts["xl/worksheets/sheet1.xml"] = `<?xml version="1.0" encoding="UTF-8"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>` + rows + `</sheetData></worksheet>`
+	parts["xl/worksheets/sheet1.xml"] = `<?xml version="1.0" encoding="UTF-8"?>` + sheet
 	return xlsxParts(t, parts)
 }
 
