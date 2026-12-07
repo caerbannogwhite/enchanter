@@ -80,14 +80,14 @@ type typeGuesser struct {
 
 // Get the regexes for guessing data types
 func newTypeGuesser(nullValues bool) typeGuesser {
-	// Dates are YYYY-MM-DD, MM-DD-YYYY, DD-MM-YYYY, MM-DD-YY or DD-MM-YY, with -
-	// or / between the numbers. Times are HH:MM or HH:MM:SS, with a fraction of a
-	// second or with AM or PM. atoTime reads them.
+	// Dates are YYYY-MM-DD, MM-DD-YYYY or DD-MM-YYYY, with - or / between the numbers,
+	// and MM/DD/YY or DD/MM/YY. 19-05-21 is not a date, because the year can be 19 or 21.
+	// Times are HH:MM or HH:MM:SS, with a fraction of a second or with AM or PM. atoTime
+	// reads them.
 	const (
 		month = `(0[1-9]|1[0-2])`
 		day   = `(0[1-9]|[12]\d|3[01])`
-		year  = `(\d{4}|\d{2})`
-		date  = `(\d{4}[-/]` + month + `[-/]` + day + `|` + month + `[-/]` + day + `[-/]` + year + `|` + day + `[-/]` + month + `[-/]` + year + `)`
+		date  = `(\d{4}[-/]` + month + `[-/]` + day + `|(` + month + `[-/]` + day + `|` + day + `[-/]` + month + `)([-/]\d{4}|/\d{2}))`
 		clock = `([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(\.\d+)?)?( *[AP]M)?`
 	)
 
@@ -200,12 +200,12 @@ func (tg typeGuesser) atoBool(s string) (bool, error) {
 	return false, fmt.Errorf("cannot convert \"%s\" to bool", s)
 }
 
-// dateLayouts has the layouts of a date. The last four are the four before them
+// dateLayouts has the layouts of a date. The last three are the three before them
 // with the day first.
 var dateLayouts = [...]string{
 	"2006-01-02", "2006/01/02",
-	"01/02/2006", "01-02-2006", "01/02/06", "01-02-06",
-	"02/01/2006", "02-01-2006", "02/01/06", "02-01-06",
+	"01/02/2006", "01-02-2006", "01/02/06",
+	"02/01/2006", "02-01-2006", "02/01/06",
 }
 
 // clockLayouts has the layouts of what follows a date. time.Parse also accepts a
@@ -237,10 +237,8 @@ func (tg typeGuesser) atoTime(s string) (time.Time, error) {
 		i = 2
 	case len(date) == 10:
 		i = 3
-	case len(date) == 8 && date[2] == '/':
-		i = 4
 	default:
-		i = 5
+		i = 4
 	}
 	if hasClock {
 		j = strings.Count(clock, ":")
@@ -256,7 +254,7 @@ func (tg typeGuesser) atoTime(s string) (time.Time, error) {
 			return t, nil
 		}
 		if i >= 2 {
-			if t, err := time.Parse(timeLayouts[i+4][j], s); err == nil {
+			if t, err := time.Parse(timeLayouts[i+3][j], s); err == nil {
 				return t, nil
 			}
 		}

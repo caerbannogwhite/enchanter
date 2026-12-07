@@ -71,7 +71,9 @@ func Test_Guess_NoDataIsLost(t *testing.T) {
 
 		// Times.
 		{[]string{"01/31/20", "02/28/69", "12/01/68"}, meta.TimeType, meta.TimeType, []any{day(2020, 1, 31), day(1969, 2, 28), day(2068, 12, 1)}},
-		{[]string{"31-01-20", "28-02-20"}, meta.TimeType, meta.TimeType, []any{day(2020, 1, 31), day(2020, 2, 28)}},
+		{[]string{"31/01/20", "28/02/20"}, meta.TimeType, meta.TimeType, []any{day(2020, 1, 31), day(2020, 2, 28)}},
+		{[]string{"19-05-21", "20-06-15"}, meta.StringType, meta.StringType, []any{"19-05-21", "20-06-15"}}, // the year can be first or last
+		{[]string{"19-05-21 10:20", "20-06-15 10:20"}, meta.StringType, meta.StringType, []any{"19-05-21 10:20", "20-06-15 10:20"}},
 		{[]string{"01/31/20 10:20", "02/28/20 23:20:30"}, meta.TimeType, meta.TimeType, []any{day(2020, 1, 31).Add(620 * time.Minute), day(2020, 2, 28).Add(84030 * time.Second)}},
 		{[]string{"2020-01-31", "9999-12-31", "0001-01-01"}, meta.TimeType, meta.TimeType, []any{day(2020, 1, 31), day(9999, 12, 31), day(1, 1, 1)}},
 		{[]string{"31/01/2020", "31/12/9999"}, meta.TimeType, meta.TimeType, []any{day(2020, 1, 31), day(9999, 12, 31)}},
@@ -136,7 +138,7 @@ func Test_Guess_CellsOfAnotherTypeLater(t *testing.T) {
 	for _, c := range []struct{ first, later string }{
 		{"10", "30.5"}, {"10", "+Inf"}, {"true", "-infinity"}, {"10", "99999999999999999999"}, {"1.5", "1.234,5"}, {"1.5", "1e999"},
 		{"10", "negative"}, {"10", "t"}, {"true", "1"}, {"F", "M"},
-		{"2020-01-31", "31 Jan 2020"}, {"2020-01-31", "2020-02-30"}, {"2020-01-31", "open"},
+		{"2020-01-31", "31 Jan 2020"}, {"2020-01-31", "2020-02-30"}, {"2020-01-31", "open"}, {"01/31/20", "01-31-20"},
 	} {
 		for _, nullValues := range []bool{false, true} {
 			iod := guessed([]string{c.first, c.first, `"` + c.later + `"`}, nullValues, 2)
@@ -241,7 +243,7 @@ func Test_Guess_OrderOfDayAndMonth(t *testing.T) {
 		{[]string{"03/12/2020", "13/12/2020"}, []string{"2020-12-03", "2020-12-13"}},
 		{[]string{"12/03/2020", "12/13/2020"}, []string{"2020-12-03", "2020-12-13"}},
 		{[]string{"12/03/2020", "03/12/2020"}, []string{"2020-12-03", "2020-03-12"}},
-		{[]string{"03-04-20", "25-04-20"}, []string{"2020-04-03", "2020-04-25"}},
+		{[]string{"03/04/20", "25/04/20"}, []string{"2020-04-03", "2020-04-25"}},
 		{[]string{"03/04/2020", "05/06/2020"}, []string{"2020-03-04", "2020-05-06"}}, // nothing says so, the month is first
 		{[]string{"2020-03-04", "03/04/2020", "25/04/2020"}, []string{"2020-03-04", "2020-04-03", "2020-04-25"}},
 		{[]string{"04/25/2020", "25/04/2020"}, []string{"2020-04-25", "2020-04-25"}}, // each of them has one meaning

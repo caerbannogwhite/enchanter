@@ -24,10 +24,11 @@ import (
 //   - Time for dates, with or without a time
 //   - String for all other text, and when the cells have several types
 //
-// A date can be 2020-01-31, 01/31/2020, 31/01/2020, 01/31/20 or 31/01/20, with / or -
-// between the numbers. All dates of a column have the same order. When there is
-// 31/01/2020 in the column, 03/04/2020 is April 3. When no date shows the order, the
-// month comes first.
+// A date can be 2020-01-31, 01/31/2020 or 31/01/2020, with / or - between the numbers.
+// It can also be 01/31/20 or 31/01/20. A date such as 19-05-21 is text, because the year
+// can be the first or the last number. All dates of a column have the same order. When
+// there is 31/01/2020 in the column, 03/04/2020 is April 3. When no date shows the order,
+// the month comes first.
 type CsvReader struct {
 	header           bool
 	rows             int
