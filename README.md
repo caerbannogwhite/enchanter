@@ -295,7 +295,8 @@ items moved to 0.6.0.
       `Err() error`; the `Get` accessor prefix is dropped (`Context`,
       `Partition`, `NullMask`, `ColIndex`); `IsSorted` becomes `SortOrder`;
       the sort internals (`Less`, `Equal`, `Swap`) leave the `Series`
-      interface; `Not` works on every series type; the join constants are
+      interface; every series type has `Not`, which is an error for types
+      other than bools; the join constants are
       `JoinInner` / `JoinLeft` / `JoinRight` / `JoinOuter` on `JoinType`;
       the undocumented variadic `Take` is replaced by `Slice(start, end)`
       and `TakeIndices(indices)`; the column accessors are `Col`, `ColAt`,

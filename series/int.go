@@ -39,7 +39,7 @@ func (s Ints) GetAsString(i int) string {
 }
 
 // Set the element at index i. The value v can be any belonging to types:
-// int8, int16, int, int, int64 and their nullable versions.
+// int8, int16, int and their nullable versions.
 func (s Ints) Set(i int, v any) Series {
 	if s.partition != nil {
 		return Errors{"Ints.Set: cannot set values on a grouped Series"}

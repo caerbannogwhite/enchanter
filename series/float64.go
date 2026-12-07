@@ -39,7 +39,8 @@ func (s Float64s) GetAsString(i int) string {
 }
 
 // Set the element at index i. The value v can be any belonging to types:
-// int8, int16, int, int, int64, float32, float64 and their nullable versions.
+// int8, int16, int32, int, int64, float32, float64 and the nullable versions of all but
+// int32.
 func (s Float64s) Set(i int, v any) Series {
 	if s.partition != nil {
 		return Errors{"Float64s.Set: cannot set values in a grouped series"}
