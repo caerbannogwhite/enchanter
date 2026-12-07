@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/apache/arrow-go/v18/arrow/memory"
 )
@@ -97,29 +98,47 @@ func (ctx *Context) SetQuote(s string) *Context {
 	return ctx
 }
 
-// poolShards is the number of parts of a StringPool.
-const poolShards = 256
-
 // StringPool is a pool of strings that are used by the series.
 // This is used to reduce the number of allocations and to allow for fast comparisons.
 //
-// Several goroutines can use the same pool. It is split into parts with a lock
-// each, so that they seldom wait for each other. With one lock for the whole
-// pool, reading 8 files at the same time took longer than reading them one after
-// another.
+// Several goroutines can use the same pool. A text that is in the pool is found
+// without a lock. Adding a text locks one of the parts of the pool, so goroutines
+// that add texts seldom wait for each other.
 type StringPool struct {
-	seed   maphash.Seed
-	shards [poolShards]poolShard
+	seed  maphash.Seed
+	parts [poolParts]poolPart
 }
 
-type poolShard struct {
-	mu   sync.Mutex
-	pool map[string]*string
-	_    [48]byte // keeps the locks on different cache lines
+// poolParts is the number of parts of a StringPool.
+const poolParts = 64
+
+// A poolPart is a hash table that only grows. A slot is empty or it holds the
+// same entry forever, and a larger table has all the entries of the table it
+// replaces. This is why find needs no lock. It can miss an entry that another
+// goroutine adds at the same time, so add looks again when it has the lock.
+//
+// A search for a text that is not there ends at an empty slot. It can run in a
+// table that was just replaced, so no table may ever become full.
+type poolPart struct {
+	mu    sync.Mutex // held while adding
+	slots atomic.Pointer[[]poolSlot]
+	count int
+	_     [40]byte // keeps the parts on different cache lines
+}
+
+type poolSlot = atomic.Pointer[poolEntry]
+
+type poolEntry struct {
+	text string
+	hash uint64
 }
 
 func NewStringPool() *StringPool {
-	return &StringPool{seed: maphash.MakeSeed()}
+	sp := &StringPool{seed: maphash.MakeSeed()}
+	for i := range sp.parts {
+		sp.parts[i].slots.Store(&[]poolSlot{{}, {}, {}, {}})
+	}
+	return sp
 }
 
 func (sp *StringPool) SetNaText(s string) *StringPool {
@@ -127,36 +146,66 @@ func (sp *StringPool) SetNaText(s string) *StringPool {
 	return sp
 }
 
-// shard returns the part of the pool that the string belongs to.
-func (sp *StringPool) shard(s string) *poolShard {
-	return &sp.shards[maphash.String(sp.seed, s)%poolShards]
+// find returns the entry of a text, or nil and the slot where it belongs. The
+// number of slots is a power of 2.
+func (p *poolPart) find(s string, hash uint64) (*poolEntry, *poolSlot) {
+	slots := *p.slots.Load()
+	for i := hash / poolParts; ; i++ {
+		slot := &slots[i&uint64(len(slots)-1)]
+		entry := slot.Load()
+		if entry == nil || entry.hash == hash && entry.text == s {
+			return entry, slot
+		}
+	}
+}
+
+// add adds a text, unless another goroutine was faster.
+func (p *poolPart) add(s string, hash uint64) *string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	entry, slot := p.find(s, hash)
+	if entry != nil {
+		return &entry.text
+	}
+
+	// Keep a quarter of the slots empty.
+	if slots := *p.slots.Load(); 4*(p.count+1) > 3*len(slots) {
+		larger := poolPart{}
+		larger.slots.Store(new(make([]poolSlot, 2*len(slots))))
+		for i := range slots {
+			if entry := slots[i].Load(); entry != nil {
+				_, slot := larger.find(entry.text, entry.hash)
+				slot.Store(entry)
+			}
+		}
+		p.slots.Store(larger.slots.Load())
+		_, slot = p.find(s, hash)
+	}
+
+	entry = &poolEntry{s, hash}
+	slot.Store(entry)
+	p.count++
+	return &entry.text
 }
 
 // Get returns the address of the string if it exists in the pool, otherwise nil.
 func (sp *StringPool) Get(s string) *string {
-	shard := sp.shard(s)
-	shard.mu.Lock()
-	defer shard.mu.Unlock()
-	return shard.pool[s]
+	hash := maphash.String(sp.seed, s)
+	if entry, _ := sp.parts[hash%poolParts].find(s, hash); entry != nil {
+		return &entry.text
+	}
+	return nil
 }
 
 // Put returns the address of the string if it exists in the pool, otherwise it adds it to the pool and returns its address.
 func (sp *StringPool) Put(s string) *string {
-	shard := sp.shard(s)
-	shard.mu.Lock()
-	defer shard.mu.Unlock()
-
-	if entry, ok := shard.pool[s]; ok {
-		return entry
+	hash := maphash.String(sp.seed, s)
+	part := &sp.parts[hash%poolParts]
+	if entry, _ := part.find(s, hash); entry != nil {
+		return &entry.text
 	}
-
-	if shard.pool == nil {
-		shard.pool = make(map[string]*string)
-	}
-	// The address of s itself would cost an allocation in every call.
-	added := s
-	shard.pool[s] = &added
-	return &added
+	return part.add(s, hash)
 }
 
 // PutSync is the same as Put.
@@ -168,25 +217,21 @@ func (sp *StringPool) PutSync(s string) *string {
 
 // Len returns the number of strings in the pool.
 func (sp *StringPool) Len() int {
-	n := 0
-	for i := range sp.shards {
-		shard := &sp.shards[i]
-		shard.mu.Lock()
-		n += len(shard.pool)
-		shard.mu.Unlock()
-	}
-	return n
+	return len(sp.texts())
 }
 
 func (sp *StringPool) ToString() string {
+	return "StringPool[" + strings.Join(sp.texts(), ", ") + "]"
+}
+
+func (sp *StringPool) texts() []string {
 	var all []string
-	for i := range sp.shards {
-		shard := &sp.shards[i]
-		shard.mu.Lock()
-		for s := range shard.pool {
-			all = append(all, s)
+	for i := range sp.parts {
+		for j, slots := 0, *sp.parts[i].slots.Load(); j < len(slots); j++ {
+			if entry := slots[j].Load(); entry != nil {
+				all = append(all, entry.text)
+			}
 		}
-		shard.mu.Unlock()
 	}
-	return "StringPool[" + strings.Join(all, ", ") + "]"
+	return all
 }

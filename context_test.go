@@ -2,6 +2,7 @@ package enchanter
 
 import (
 	"fmt"
+	"hash/maphash"
 	"strings"
 	"sync"
 	"testing"
@@ -78,5 +79,59 @@ func Test_StringPool(t *testing.T) {
 	}
 	if strings.Count(pool.ToString(), ", ") != 2 {
 		t.Errorf("the pool prints as %q", pool.ToString())
+	}
+}
+
+// A goroutine can still search a table when another one adds a text or makes a
+// larger table. The search ends at an empty slot, so a table must never be full,
+// not even the moment before it is replaced.
+func Test_StringPool_TablesAreNeverFull(t *testing.T) {
+	pool := NewStringPool()
+	for i := 0; i < 5000; i++ {
+		text := fmt.Sprint("text ", i)
+		part := &pool.parts[maphash.String(pool.seed, text)%poolParts]
+		slots := *part.slots.Load()
+		pool.Put(text)
+
+		empty := 0
+		for j := range slots {
+			if slots[j].Load() == nil {
+				empty++
+			}
+		}
+		if empty == 0 {
+			t.Fatalf("a table with %d slots is full after %d texts", len(slots), i+1)
+		}
+	}
+}
+
+// Goroutines that add the same texts at the same time.
+func Test_StringPool_SameTextsAtTheSameTime(t *testing.T) {
+	const goroutines, texts = 8, 5000
+
+	pool := NewStringPool()
+	got := make([][texts]*string, goroutines)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for i := range got[g] {
+				got[g][i] = pool.Put(fmt.Sprint("text ", i))
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	for g := range got {
+		if got[g] != got[0] {
+			t.Fatal("two goroutines have another address for the same text")
+		}
+	}
+	if pool.Len() != texts {
+		t.Errorf("expected %d texts in the pool, got %d", texts, pool.Len())
 	}
 }
