@@ -783,6 +783,9 @@ func readXlsx(
 // duration is written as its number of nanoseconds. A NaN is written like a null, as
 // the text of SetNaText. Without that text the cell is empty.
 //
+// The file has all digits of a whole number, but Excel only keeps the first 15. Cast a
+// column with longer numbers to text, when people will use the file in Excel.
+//
 // Write returns an error for data that the file cannot hold: infinity, years after
 // 9999, and text that is not valid UTF-8. It also returns an error when Excel could not
 // read all data. A sheet has 1048576 rows, with the header, and 16384 columns. A cell

@@ -3,7 +3,9 @@ package io
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"math"
+	"math/big"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -320,6 +322,47 @@ func Test_IoXpt_WriteBlankRowsAtTheEnd(t *testing.T) {
 	}
 }
 
+// All numbers in the file are floats, which do not have every whole number above 2^53. The
+// number 1234567890123456789 was written as 1234567890123456768.
+func Test_IoXpt_WriteLargeWholeNumbers(t *testing.T) {
+	numbers := []int64{
+		0, 1, -1, 1<<53 - 1, 1 << 53, 1<<53 + 1, 1<<53 + 2, 1<<54 + 1, 1<<54 + 2, 1<<54 + 4, 1 << 62, 1234567890123456789, 1234567890123456768,
+		math.MaxInt64, math.MaxInt64 - 1023, math.MinInt64, math.MinInt64 + 1, -1 << 53, -1<<53 - 1,
+	}
+	for _, number := range numbers {
+		closest, _ := new(big.Float).SetInt64(number).Float64()
+		isFloat := new(big.Float).SetInt64(number).Cmp(big.NewFloat(closest)) == 0
+
+		columns := []series.Series{series.NewSeriesInt64([]int64{5, number}, nil, true, ctx)}
+		if int64(int(number)) == number {
+			columns = append(columns, series.NewSeriesInt([]int{5, int(number)}, nil, true, ctx))
+		}
+		for _, column := range columns {
+			iod := NewIoData(ctx)
+			iod.AddSeries(column, SeriesMeta{Name: "id"})
+			var b bytes.Buffer
+			err := iod.ToXpt().SetWriter(&b).Write()
+			if !isFloat {
+				want := fmt.Sprintf("XptWriter: column 'id', row 1: the format cannot hold %d", number)
+				if err == nil || !strings.HasPrefix(err.Error(), want) || b.Len() != 0 {
+					t.Errorf("%d: expected an error that starts with %q, got %v and %d bytes", number, want, err, b.Len())
+				}
+			} else if err != nil {
+				t.Errorf("%d: %v", number, err)
+			} else if back := FromXpt(ctx).SetReader(&b).Read(); back.Error != nil || back.At(0).Get(1) != closest {
+				t.Errorf("%d: expected %v, got %v, %v", number, closest, back.Series, back.Error)
+			}
+		}
+	}
+
+	// What is under a null does not matter.
+	iod := NewIoData(ctx)
+	iod.AddSeries(series.NewSeriesInt64([]int64{math.MaxInt64}, []bool{true}, true, ctx), SeriesMeta{Name: "id"})
+	if back := xptRoundTrip(t, iod); !back.At(0).IsNull(0) {
+		t.Errorf("a null: got %v", back.At(0))
+	}
+}
+
 // What the format cannot hold is an error, and the file is not replaced.
 func Test_IoXpt_ErrorsLeaveTheFileAlone(t *testing.T) {
 	one := func(name string, s series.Series) *IoData {
@@ -348,6 +391,9 @@ func Test_IoXpt_ErrorsLeaveTheFileAlone(t *testing.T) {
 		},
 		"a number of 1e300": func(w func(*IoData) *XptWriter) error {
 			return w(one("a", series.NewSeriesFloat64([]float64{1e300}, nil, false, ctx))).Write()
+		},
+		"a whole number above 2^53": func(w func(*IoData) *XptWriter) error {
+			return w(one("a", series.NewSeriesInt64([]int64{1<<53 + 1}, nil, false, ctx))).Write()
 		},
 		"the same 8 letters":    func(w func(*IoData) *XptWriter) error { return w(sameStart).Write() },
 		"the same 7 characters": func(w func(*IoData) *XptWriter) error { return w(sameCharacters).Write() },

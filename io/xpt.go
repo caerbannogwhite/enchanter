@@ -143,6 +143,9 @@ func (r *XptReader) Read() *IoData {
 // column is written as an empty text. SAS fills every text with spaces, so spaces at the
 // end of a text are lost. Times are not supported.
 //
+// All numbers in the file are floats. A whole number that a float64 cannot hold, such as
+// 2^53 + 1, is an error. Cast the column to text to keep its digits.
+//
 // The format has 8 bytes for a name. A longer name is cut after the last character that
 // fits. Columns that have the same name then are an error.
 //
@@ -737,6 +740,16 @@ func xptName(name string) string {
 	return strings.TrimRight(name, " ")
 }
 
+// wholeNumberToFloat returns the float with the same value. The error is for a number that has
+// none, because a float64 has 53 bits for the digits.
+func wholeNumberToFloat(v int64) (float64, error) {
+	f := float64(v)
+	if f >= 1<<63 || int64(f) != v {
+		return 0, fmt.Errorf("the format cannot hold %d, the closest number is %.0f", v, f)
+	}
+	return f, nil
+}
+
 // xptLengths returns the number of bytes for each column in a row.
 func xptLengths(ioData *IoData) ([]int, error) {
 	lengths := make([]int, ioData.NCols())
@@ -899,14 +912,18 @@ func (w *XptWriter) writeXpt(out io.Writer) error {
 							val = 1
 						}
 					case series.Ints:
-						val = float64(s.Get(i).(int))
+						val, err = wholeNumberToFloat(int64(s.Get(i).(int)))
 					case series.Int64s:
-						val = float64(s.Get(i).(int64))
+						val, err = wholeNumberToFloat(s.Get(i).(int64))
 					case series.Float64s:
 						val = s.Get(i).(float64)
 					case series.Durations:
 						val = s.Get(i).(time.Duration).Seconds()
 					}
+				}
+
+				if err != nil {
+					return fmt.Errorf("column '%s', row %d: %w", w.ioData.nameAt(j), i, err)
 				}
 
 				sf := NewSasFloat([]byte{})
