@@ -43,7 +43,8 @@ const aggMinParallel = 1 << 16
 // Count is emitted as Int64s; every other aggregate is emitted as Float64s with
 // a null mask from the finalize isNull flags.
 //
-// len(keyCols) == 0 is handled as a single group with no key columns.
+// len(keyCols) == 0 is handled as a single group with no key columns, also when
+// there are no rows.
 func aggregateSerial(df DataFrame, keyCols []series.Series, aggs []aggregator, removeNAs bool) DataFrame {
 	nRows := df.NRows()
 	views, isHol := prepAggValueColumns(df, aggs)
@@ -472,20 +473,29 @@ func accumulateChunk(keyCols []series.Series, aggs []aggregator, views []aggValu
 		}
 	}
 
+	// addGroup appends fresh state for every aggregator.
+	addGroup := func() {
+		for j, agg := range aggs {
+			if isHol[j] {
+				cols[j] = append(cols[j], newQuantileCollector(agg.p, agg.interp))
+			} else {
+				growReducible(states[j], agg.type_)
+			}
+			propagated[j] = append(propagated[j], false)
+		}
+	}
+
+	// Without keys there is one group, also when there are no rows.
+	if len(keyCols) == 0 && lo == hi {
+		gt.newGroup(lo)
+		addGroup()
+	}
+
 	nGroups := 0
 	for row := lo; row < hi; row++ {
 		gid := gt.idOf(row)
-
-		// New group: append fresh state for every aggregator.
 		if gid == nGroups {
-			for j, agg := range aggs {
-				if isHol[j] {
-					cols[j] = append(cols[j], newQuantileCollector(agg.p, agg.interp))
-				} else {
-					growReducible(states[j], agg.type_)
-				}
-				propagated[j] = append(propagated[j], false)
-			}
+			addGroup()
 			nGroups++
 		}
 

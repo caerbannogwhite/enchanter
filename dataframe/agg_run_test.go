@@ -109,3 +109,40 @@ func TestAggRunOptionValidation(t *testing.T) {
 	}
 	_ = math.Inf
 }
+
+// Without GroupBy the result has one row, also when the frame has no rows. The count is 0
+// then, and the other values are null, as in SQL. The result had no row, so the count was
+// missing after a filter that matches nothing.
+func TestAgg_FrameWithoutRows(t *testing.T) {
+	ctx := enchanter.NewContext()
+	df := NewDataFrame(ctx).
+		AddSeriesFromInt64s("id", []int64{1, 2}, nil, false).
+		AddSeriesFromFloat64s("x", []float64{1.5, 2.5}, nil, false).
+		AddSeriesFromBools("b", []bool{true, false}, nil, false)
+	empty := df.Filter(df.Col("id").Gt(int64(5)))
+
+	for _, removeNAs := range []bool{true, false} {
+		res := empty.Agg(Count(), Sum("id"), Mean("x"), Min("x"), Max("x"), Std("x"), Variance("x"), Median("x"), Quantile("x", 0.9), Any("b"), All("b")).
+			RemoveNAs(removeNAs).Run()
+		if res.Err() != nil || res.NRows() != 1 || res.NCols() != 11 {
+			t.Fatalf("expected 1 row and 11 columns, got %d and %d, %v", res.NRows(), res.NCols(), res.Err())
+		}
+		if got := res.ColAt(0).Get(0); got != int64(0) {
+			t.Errorf("expected the count 0, got %v", got)
+		}
+		for j := 1; j < res.NCols(); j++ {
+			if !res.ColAt(j).IsNull(0) {
+				t.Errorf("%s: expected a null, got %v", res.NameAt(j), res.ColAt(j).Get(0))
+			}
+		}
+	}
+
+	if res := NewDataFrame(ctx).Agg(Count()).Run(); res.Err() != nil || res.NRows() != 1 || res.ColAt(0).Get(0) != int64(0) {
+		t.Errorf("a frame without columns: expected the count 0, got %v, %v", res.Records(false), res.Err())
+	}
+
+	// With GroupBy there is a row for each group, so there is none.
+	if res := empty.GroupBy("id").Agg(Count()).Run(); res.Err() != nil || res.NRows() != 0 {
+		t.Errorf("with GroupBy: expected no rows, got %v, %v", res.Records(false), res.Err())
+	}
+}
