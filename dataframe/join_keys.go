@@ -64,7 +64,11 @@ func numberCells(a, b series.Series) (codes []int, count int, err error) {
 	case series.Float64s:
 		codes, count = numberValues(a, b, a.Float64s(), b.(series.Float64s).Float64s(), floatKey)
 	case series.Strings:
-		// Both frames share a context, so equal strings share a pointer.
+		// Equal strings share a pointer, but only within one context. A frame
+		// can hold a column of another one.
+		if a.Context() != b.Context() {
+			return nil, 0, fmt.Errorf("the keys have different contexts")
+		}
 		codes, count = numberValues(a, b, a.Interned(), b.(series.Strings).Interned(), sameValue[*string])
 	case series.Times:
 		codes, count = numberValues(a, b, a.Times(), b.(series.Times).Times(), instantOf)

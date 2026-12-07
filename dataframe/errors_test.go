@@ -49,3 +49,17 @@ func TestFrame_KeepsTheErrorOfAColumn(t *testing.T) {
 		}
 	}
 }
+
+// Equal texts have the same pointer only within one context. A frame can hold a
+// column that was made with another one, and a join on it found no matches.
+func TestJoin_TextKeysFromAnotherContext(t *testing.T) {
+	ctx, other := enchanter.NewContext(), enchanter.NewContext()
+	left := NewDataFrame(ctx).AddSeriesFromStrings("k", []string{"a", "b"}, nil, false)
+	right := NewDataFrame(ctx).AddSeries("k", series.NewSeriesString([]string{"a", "b"}, nil, false, other))
+
+	for _, how := range []JoinType{JoinInner, JoinLeft, JoinRight, JoinOuter} {
+		if res := left.Join(how, right, "k"); res.Err() == nil {
+			t.Errorf("join type %v: expected an error, got %v", how, res.Records(true))
+		}
+	}
+}
