@@ -1,12 +1,16 @@
 package dataframe
 
 import (
+	"fmt"
 	"math"
+	"math/bits"
 	"runtime"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/caerbannogwhite/enchanter"
+	"github.com/caerbannogwhite/enchanter/meta"
 	"github.com/caerbannogwhite/enchanter/series"
 )
 
@@ -39,9 +43,8 @@ const aggMinParallel = 1 << 16
 //
 // The result is the key columns (one value per group, taken from each group's
 // representative row) followed by one aggregate column per aggregator, with the
-// rows sorted by key ascending, nulls last, lexicographically across keyCols.
-// Count is emitted as Int64s; every other aggregate is emitted as Float64s with
-// a null mask from the finalize isNull flags.
+// rows sorted by key ascending, nulls last, lexicographically across keyCols. See
+// finalizeAggregate for the types of the aggregate columns.
 //
 // len(keyCols) == 0 is handled as a single group with no key columns, also when
 // there are no rows.
@@ -139,7 +142,7 @@ func aggregate(df DataFrame, keyCols []series.Series, aggs []aggregator, removeN
 	gPropagated := make([][]bool, len(aggs))
 	for j := range aggs {
 		if !isHol[j] {
-			gStates[j] = &reducibleState{}
+			gStates[j] = &reducibleState{whole: views[j].whole}
 		}
 	}
 
@@ -208,6 +211,7 @@ const (
 // directly here instead of through the Series interface.
 type aggValueView struct {
 	kind     aggValueKind
+	whole    bool // Sum, Min or Max of an Int64 or Int column: the values are read with wholeAt
 	nullable bool
 	nullMask []uint8
 	f64      []float64
@@ -237,6 +241,14 @@ func newAggValueView(col series.Series) aggValueView {
 	}
 }
 
+// wholeAt returns a value of an Int64 or Int column.
+func (view *aggValueView) wholeAt(row int) int64 {
+	if view.kind == aggValInt {
+		return int64(view.ints[row])
+	}
+	return view.i64[row]
+}
+
 // prepAggValueColumns builds a typed aggValueView per aggregator once, up
 // front (Count needs no value column). The returned slice is read-only from
 // this point on and safe to share across accumulateChunk calls running
@@ -250,6 +262,10 @@ func prepAggValueColumns(df DataFrame, aggs []aggregator) (views []aggValueView,
 			continue
 		}
 		views[j] = newAggValueView(df.Col(agg.name))
+		switch agg.type_ {
+		case AGGREGATE_SUM, AGGREGATE_MIN, AGGREGATE_MAX:
+			views[j].whole = views[j].kind == aggValI64 || views[j].kind == aggValInt
+		}
 	}
 	return views, isHol
 }
@@ -270,7 +286,14 @@ func prepAggValueColumns(df DataFrame, aggs []aggregator) (views []aggValueView,
 // have no accumulator.go equivalent — the engine's SoA path is their only
 // implementation (see the plan's Task 11 note on the obsolete accumulator
 // path).
+//
+// Sum, Min and Max of whole numbers are exact, so they have their own arrays, and
+// updateWhole and finalizeWhole instead of updateReducible and finalizeReducible.
+// They have no accumulator.go equivalent either.
 type reducibleState struct {
+	whole bool      // SUM, MIN, MAX: wsum and wval are used, not sum and val
+	wsum  []wideSum // SUM of whole numbers: running sum per group
+	wval  []int64   // MIN, MAX of whole numbers: running extreme per group
 	n     []int64   // COUNT, SUM, MEAN, ANY, ALL: row/value count per group
 	sum   []float64 // SUM, MEAN: running sum per group
 	val   []float64 // MIN, MAX: running extreme per group
@@ -290,10 +313,18 @@ func growReducible(st *reducibleState, t AggregateType) {
 	case AGGREGATE_COUNT:
 		st.n = append(st.n, 0)
 	case AGGREGATE_SUM, AGGREGATE_MEAN:
-		st.sum = append(st.sum, 0)
+		if st.whole {
+			st.wsum = append(st.wsum, wideSum{})
+		} else {
+			st.sum = append(st.sum, 0)
+		}
 		st.n = append(st.n, 0)
 	case AGGREGATE_MIN, AGGREGATE_MAX:
-		st.val = append(st.val, 0)
+		if st.whole {
+			st.wval = append(st.wval, 0)
+		} else {
+			st.val = append(st.val, 0)
+		}
 		st.set = append(st.set, false)
 	case AGGREGATE_STD, AGGREGATE_VARIANCE:
 		st.wn = append(st.wn, 0)
@@ -344,6 +375,50 @@ func updateReducible(st *reducibleState, t AggregateType, gid int, v float64) {
 	}
 }
 
+// wideSum is a sum of int64 values as one number of 128 bits. The sum of a part of the
+// values can be too large for an int64 when the sum of all of them is not.
+type wideSum struct {
+	high int64
+	low  uint64
+}
+
+func (s *wideSum) add(v wideSum) {
+	low, carry := bits.Add64(s.low, v.low, 0)
+	s.low = low
+	s.high += v.high + int64(carry)
+}
+
+// updateWhole folds the whole number v into group gid's state. t is SUM, MIN or MAX.
+func updateWhole(st *reducibleState, t AggregateType, gid int, v int64) {
+	switch t {
+	case AGGREGATE_SUM:
+		st.wsum[gid].add(wideSum{high: v >> 63, low: uint64(v)}) // high is -1 for a negative number
+		st.n[gid]++
+	case AGGREGATE_MIN:
+		if !st.set[gid] || v < st.wval[gid] {
+			st.wval[gid] = v
+			st.set[gid] = true
+		}
+	case AGGREGATE_MAX:
+		if !st.set[gid] || v > st.wval[gid] {
+			st.wval[gid] = v
+			st.set[gid] = true
+		}
+	}
+}
+
+// finalizeWhole returns the sum, the minimum or the maximum of group gid, and whether
+// it is null because the group has no values. fits is false when a sum does not fit in
+// an int64.
+func finalizeWhole(st *reducibleState, gid int, t AggregateType) (v int64, isNull, fits bool) {
+	if t != AGGREGATE_SUM {
+		return st.wval[gid], !st.set[gid], true
+	}
+	sum := st.wsum[gid]
+	v = int64(sum.low)
+	return v, st.n[gid] == 0, sum.high == v>>63
+}
+
 // mergeReducible folds src's group sgid into dst's group dgid for aggregator
 // kind t (the parallel worker merge). Copied verbatim (in behavior) from
 // accumulator.go: countAcc.merge, sumAcc.merge, meanAcc.merge (min/max reuse
@@ -354,15 +429,20 @@ func mergeReducible(dst *reducibleState, dgid int, src *reducibleState, sgid int
 	case AGGREGATE_COUNT:
 		dst.n[dgid] += src.n[sgid]
 	case AGGREGATE_SUM, AGGREGATE_MEAN:
-		dst.sum[dgid] += src.sum[sgid]
-		dst.n[dgid] += src.n[sgid]
-	case AGGREGATE_MIN:
-		if src.set[sgid] {
-			updateReducible(dst, AGGREGATE_MIN, dgid, src.val[sgid])
+		if dst.whole {
+			dst.wsum[dgid].add(src.wsum[sgid])
+		} else {
+			dst.sum[dgid] += src.sum[sgid]
 		}
-	case AGGREGATE_MAX:
-		if src.set[sgid] {
-			updateReducible(dst, AGGREGATE_MAX, dgid, src.val[sgid])
+		dst.n[dgid] += src.n[sgid]
+	case AGGREGATE_MIN, AGGREGATE_MAX:
+		if !src.set[sgid] {
+			return
+		}
+		if dst.whole {
+			updateWhole(dst, t, dgid, src.wval[sgid])
+		} else {
+			updateReducible(dst, t, dgid, src.val[sgid])
 		}
 	case AGGREGATE_STD, AGGREGATE_VARIANCE:
 		bn := src.wn[sgid]
@@ -469,7 +549,7 @@ func accumulateChunk(keyCols []series.Series, aggs []aggregator, views []aggValu
 	propagated := make([][]bool, len(aggs))      // reducible NA-propagation flags (removeNAs == false)
 	for j := range aggs {
 		if !isHol[j] {
-			states[j] = &reducibleState{}
+			states[j] = &reducibleState{whole: views[j].whole}
 		}
 	}
 
@@ -507,6 +587,10 @@ func accumulateChunk(keyCols []series.Series, aggs []aggregator, views []aggValu
 
 			view := &views[j]
 			missing := view.nullable && view.nullMask[row>>3]&(1<<uint(row%8)) != 0
+			if view.whole && !missing {
+				updateWhole(states[j], agg.type_, gid, view.wholeAt(row))
+				continue
+			}
 			var vj float64
 			if !missing {
 				switch view.kind {
@@ -554,10 +638,13 @@ func accumulateChunk(keyCols []series.Series, aggs []aggregator, views []aggValu
 // row) followed by one aggregate column per aggregator, sorted by key
 // ascending, nulls last, lexicographic across keyCols. Count is emitted as
 // Int64s; Any/All are emitted as Bools with a null mask (NA-propagated or
-// empty/all-null groups are NULL — there is no bool NaN sentinel); every
-// other aggregate as Float64s with a null mask from the per-row isNull flags
-// (NA-propagated groups under removeNAs == false surface as non-null NaN,
-// matching aggregateSerial).
+// empty/all-null groups are NULL — there is no bool NaN sentinel); Sum, Min and
+// Max of an Int64 or Int column have the type of the column, with the nulls of
+// Any/All; every other aggregate as Float64s with a null mask from the per-row
+// isNull flags (NA-propagated groups under removeNAs == false surface as non-null
+// NaN, matching aggregateSerial).
+//
+// A sum of whole numbers that does not fit in the type of the column is an error.
 func finalizeAggregate(df DataFrame, keyCols []series.Series, aggs []aggregator, isHol []bool, removeNAs bool, gt *groupTable, states []*reducibleState, cols [][]collector, propagated [][]bool) DataFrame {
 	ctx := df.Context()
 	nGroups := gt.numGroups()
@@ -606,6 +693,17 @@ func finalizeAggregate(df DataFrame, keyCols []series.Series, aggs []aggregator,
 			continue
 		}
 
+		if !isHol[j] && states[j].whole {
+			type_ := df.Col(agg.name).Type()
+			s, ok := wholeColumn(type_, states[j], agg.type_, order, propagated[j], ctx)
+			if !ok {
+				df.err = fmt.Errorf("DataFrame.Agg: the sum of series \"%s\" does not fit in the type %s, cast the series to Float64 for an approximate sum", agg.name, type_)
+				return df
+			}
+			result = result.AddSeries(agg.newName, s)
+			continue
+		}
+
 		data := make([]float64, nGroups)
 		var nulls []bool
 		for i, gid := range order {
@@ -632,6 +730,37 @@ func finalizeAggregate(df DataFrame, keyCols []series.Series, aggs []aggregator,
 	}
 
 	return result
+}
+
+// wholeColumn returns the sums, the minima or the maxima of whole numbers as a column of
+// the given type, which is Int64 or Int. The groups in propagated are null. It returns
+// false when the sum of another group does not fit.
+func wholeColumn(type_ meta.BaseType, st *reducibleState, t AggregateType, order []int, propagated []bool, ctx *enchanter.Context) (series.Series, bool) {
+	data := make([]int64, len(order))
+	var nulls []bool
+	for i, gid := range order {
+		v, isNull, fits := finalizeWhole(st, gid, t)
+		if isNull || propagated[gid] {
+			if nulls == nil {
+				nulls = make([]bool, len(order))
+			}
+			nulls[i] = true
+			continue
+		}
+		if !fits || type_ == meta.IntType && int64(int(v)) != v {
+			return nil, false
+		}
+		data[i] = v
+	}
+
+	if type_ == meta.IntType {
+		ints := make([]int, len(data))
+		for i, v := range data {
+			ints[i] = int(v)
+		}
+		return series.NewSeriesInt(ints, nulls, false, ctx), true
+	}
+	return series.NewSeriesInt64(data, nulls, false, ctx), true
 }
 
 // sortGroupOrder returns the group ids permuted into sorted key order:

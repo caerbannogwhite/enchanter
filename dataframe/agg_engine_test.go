@@ -3,6 +3,7 @@ package dataframe
 import (
 	"math"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/caerbannogwhite/enchanter"
@@ -312,7 +313,8 @@ func TestAggregateParallelNAPropagationCrossChunk(t *testing.T) {
 // aggValueView I64 read path (accumulateChunk reading an Int64 value column
 // inline, converting to float64 per row instead of pre-copying to
 // []float64) across the parallel engine's cross-chunk NA-propagation OR-merge, and
-// checks serial/parallel parity for the same inputs.
+// checks serial/parallel parity for the same inputs. The sum of whole numbers is not
+// converted, and NA propagation makes it null, because there is no Int64 NaN.
 func TestAggregateParallelInt64ValueNAPropagationCrossChunk(t *testing.T) {
 	ctx := enchanter.NewContext()
 	n := 200_000
@@ -352,10 +354,14 @@ func TestAggregateParallelInt64ValueNAPropagationCrossChunk(t *testing.T) {
 		t.Fatalf("group 'a' not found in parallel result")
 	}
 
-	// The NA-propagated group's reducible (Sum, Mean) and holistic (Median)
-	// aggregates must all be non-null NaN, matching the serial engine's
+	if s := par.Col("sum(v)").(series.Int64s); !s.IsNull(aIdx) || s.NullCount() != 1 {
+		t.Fatalf("parallel sum(v): expected a null for the group a only, got %v", s.DataAsString())
+	}
+
+	// The NA-propagated group's other reducible (Mean) and holistic (Median)
+	// aggregates must be non-null NaN, matching the serial engine's
 	// NA-propagation-overrides-everything semantics.
-	for _, col := range []string{"sum(v)", "mean(v)", "median(v)"} {
+	for _, col := range []string{"mean(v)", "median(v)"} {
 		s := par.Col(col).(series.Float64s)
 		if s.IsNull(aIdx) {
 			t.Fatalf("parallel %s[a] isNull = true, want non-null NaN (NA propagation)", col)
@@ -379,7 +385,10 @@ func TestAggregateParallelInt64ValueNAPropagationCrossChunk(t *testing.T) {
 			t.Fatalf("key[%d] serial=%q parallel=%q", i, gcolSer.GetAsString(i), gcolPar.GetAsString(i))
 		}
 	}
-	for _, col := range []string{"sum(v)", "mean(v)", "median(v)"} {
+	if want, got := ser.Col("sum(v)").DataAsString(), par.Col("sum(v)").DataAsString(); !slices.Equal(got, want) {
+		t.Fatalf("sum(v): serial=%v parallel=%v", want, got)
+	}
+	for _, col := range []string{"mean(v)", "median(v)"} {
 		sSer := ser.Col(col).(series.Float64s)
 		sPar := par.Col(col).(series.Float64s)
 		for i := 0; i < ser.NRows(); i++ {

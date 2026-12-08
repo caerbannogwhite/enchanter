@@ -62,11 +62,11 @@ Megan,26,55.0,F,IT,3`
 // ╭────────────┬──────────┬─────────────┬──────────────┬───────╮
 // │ department │ min(age) │ max(weight) │ mean(junior) │ n     │
 // ├────────────┼──────────┼─────────────┼──────────────┼───────┤
-// │ String     │ Float64  │ Float64     │ Float64      │ Int64 │
+// │ String     │ Int64    │ Float64     │ Float64      │ Int64 │
 // ├────────────┼──────────┼─────────────┼──────────────┼───────┤
-// │ Business   │    27.00 │       65.00 │       0.5000 │     2 │
-// │ HR         │    29.00 │       90.00 │       0.5000 │     2 │
-// │ IT         │    25.00 │       85.00 │       0.2000 │     5 │
+// │ Business   │       27 │       65.00 │       0.5000 │     2 │
+// │ HR         │       29 │       90.00 │       0.5000 │     2 │
+// │ IT         │       25 │       85.00 │       0.2000 │     5 │
 // ╰────────────┴──────────┴─────────────┴──────────────┴───────╯
 ```
 
@@ -175,6 +175,10 @@ Operators propagate NA: an operation with an NA operand yields NA, so
 `x + NA` is NA, as in SQL. `Coalesce` is the deliberate exception, since it
 exists to replace nulls.
 
+`Add`, `Sub` and `Mul` of whole numbers return whole numbers. A result that does
+not fit wraps around, as in Go. Cast to `Float64` first when a result can be that
+large.
+
 An operation returns a new series or frame. It does not change its operands,
 and later changes to the result do not show in them. A few methods work in
 place or share storage. The documentation of `series.Series` lists them.
@@ -224,8 +228,10 @@ three deliberate behaviors:
 - Null values (NAs) are **skipped by default**; `RemoveNAs(false)` makes
   NAs **propagate** — a single NA in a group's value column makes that
   group's result NA for every aggregate (holistic and reducible alike),
-  surfaced as `NaN` for the numeric aggregates and as null for `Any`/`All`.
-- `Any` / `All` return a `Bools` column, not `Float64s`.
+  surfaced as `NaN` in a `Float64` result and as null in the others.
+- `Sum`, `Min` and `Max` of an `Int64` or `Int` column have the type of the
+  column, and a sum that does not fit is an error. `Count` is `Int64`, `Any` and
+  `All` are `Bool`, and everything else is `Float64`.
 
 Std/Variance take a `WithDDoF` option (default population, `ddof=0`);
 Median/Quantile take a `WithInterpolation` option.

@@ -178,7 +178,8 @@ type Series interface {
 	// other. A result element is null only when both operands are null there.
 	Coalesce(other any) Series
 
-	// Arithmetic operations.
+	// Arithmetic operations. For two whole numbers, Add, Sub and Mul return whole numbers,
+	// and a result that does not fit wraps around, as in Go. Div and Mod return floats.
 	Mul(other any) Series
 	Div(other any) Series
 	// Mod returns the remainder of a division, which has the sign of the first number.
