@@ -1,11 +1,20 @@
 package io
 
 import (
+	"bytes"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
 	"github.com/caerbannogwhite/enchanter/series"
 )
@@ -415,5 +424,378 @@ func Test_IoCsv_OverwriteTruncatesFile(t *testing.T) {
 	}
 	if want := "value\nfresh\n"; string(got) != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// What the CSV writer writes comes back the same from encoding/csv: names and
+// cells, for every delimiter, line ending and quoting mode. CsvQuotingNone is
+// left out, because it cannot write text with a delimiter in it.
+func Test_IoCsv_WriteQuotesWhatNeedsIt(t *testing.T) {
+	// encoding/csv reads a \r\n inside quotes as \n, so it is not in the list.
+	texts := []string{"plain", "a,b", "a;b", "a\tb", "a|b", `say "hi"`, `"`, `""`, "two\nlines", "\n", "cr\rhere", " lead", "trail ", "", `C:\x`}
+
+	for _, quoting := range []CsvQuotingType{CsvQuotingNeeded, CsvQuotingAll, CsvQuotingNonNumeric} {
+		for _, eol := range []string{"\n", "\r\n"} {
+			for _, delimiter := range []rune{',', ';', '\t', '|'} {
+				iod := NewIoData(ctx)
+				want := [][]string{{}}
+				for range texts {
+					want = append(want, []string{})
+				}
+				for _, name := range texts {
+					iod.AddSeries(series.NewSeriesString(texts, nil, true, ctx), SeriesMeta{Name: name})
+					want[0] = append(want[0], name)
+					for i, text := range texts {
+						want[i+1] = append(want[i+1], text)
+					}
+				}
+
+				var b bytes.Buffer
+				if err := iod.ToCsv().SetQuoting(quoting).SetEol(eol).SetDelimiter(delimiter).SetWriter(&b).Write(); err != nil {
+					t.Fatal(err)
+				}
+				reader := csv.NewReader(&b)
+				reader.Comma = delimiter
+				if got, err := reader.ReadAll(); err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("quoting %d, line ending %q, delimiter %q: error %v\nexpected %q\ngot      %q", quoting, eol, delimiter, err, want, got)
+				}
+			}
+		}
+	}
+}
+
+// A row with a single empty cell is not an empty line, which readers skip.
+func Test_IoCsv_WriteSingleColumnWithEmptyCells(t *testing.T) {
+	iod := NewIoData(ctx)
+	iod.AddSeries(series.NewSeriesString([]string{"a", "", "x", "b"}, []bool{false, false, true, false}, false, ctx), SeriesMeta{Name: "s"})
+
+	var b bytes.Buffer
+	if err := iod.ToCsv().SetNaText("").SetEol("\n").SetWriter(&b).Write(); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"s"}, {"a"}, {""}, {""}, {"b"}}
+	if got, err := csv.NewReader(&b).ReadAll(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("expected %q, got %q, error %v", want, got, err)
+	}
+}
+
+// Quotes are added only where they are needed or asked for.
+func Test_IoCsv_WriteQuotingModes(t *testing.T) {
+	iod := NewIoData(ctx)
+	iod.AddSeries(series.NewSeriesString([]string{"x", "a,b", "y"}, []bool{false, false, true}, false, ctx), SeriesMeta{Name: "text"})
+	iod.AddSeries(series.NewSeriesFloat64([]float64{1.5, -2, 3}, nil, false, ctx), SeriesMeta{Name: "number"})
+	iod.AddSeries(series.NewSeriesBool([]bool{true, false, true}, nil, false, ctx), SeriesMeta{Name: "flag"})
+
+	for quoting, want := range map[CsvQuotingType]string{
+		CsvQuotingNone:       "text,number,flag\nx,1.5,true\na,b,-2,false\nNa,3,true\n",
+		CsvQuotingNeeded:     "text,number,flag\nx,1.5,true\n\"a,b\",-2,false\nNa,3,true\n",
+		CsvQuotingAll:        "text,number,flag\n\"x\",\"1.5\",\"true\"\n\"a,b\",\"-2\",\"false\"\nNa,\"3\",\"true\"\n",
+		CsvQuotingNonNumeric: "text,number,flag\n\"x\",1.5,\"true\"\n\"a,b\",-2,\"false\"\nNa,3,\"true\"\n",
+	} {
+		var b bytes.Buffer
+		if err := iod.ToCsv().SetQuoting(quoting).SetEol("\n").SetWriter(&b).Write(); err != nil {
+			t.Fatal(err)
+		}
+		if got := b.String(); got != want {
+			t.Errorf("quoting %d:\nexpected %q\ngot      %q", quoting, want, got)
+		}
+	}
+}
+
+// int64Schema returns a schema of n Int64 columns.
+func int64Schema(n int) *meta.Schema {
+	types := make([]meta.BaseType, n)
+	for i := range types {
+		types[i] = meta.Int64Type
+	}
+	return schemaOf(types...)
+}
+
+func schemaOf(types ...meta.BaseType) *meta.Schema {
+	schema := meta.InitSchema()
+	for _, t := range types {
+		schema.AddPrimitive(meta.Primitive{Base: t})
+	}
+	return &schema
+}
+
+// A row with more or fewer fields than the first one is an error that names
+// the line. It used to crash, or to shift the values of the columns after it.
+func Test_IoCsv_ReadRowsOfAnotherLength(t *testing.T) {
+	schema := schemaOf(meta.StringType, meta.StringType)
+
+	for _, c := range []struct {
+		name, text string
+		line       string
+	}{
+		{"one field too many", "a,b\n1,2\n3,4,5\n", "line 3"},
+		{"one field too few", "a,b\n1,2\n3\n5,6\n", "line 3"},
+		{"more fields than names", "a,b\n1,2,3\n4,5,6\n", "line 2"},
+		{"fewer fields than names", "a,b\n1\n2\n", "line 2"},
+		{"a delimiter at the end of the rows", "a,b\n1,2,\n3,4,\n", "line 2"},
+		{"after a line break in a cell", "a,b\n\"x\ny\",2\n3\n", "line 4"},
+	} {
+		for _, guessLen := range []int{1, 100} {
+			for _, nullValues := range []bool{false, true} {
+				for _, header := range []bool{true, false} {
+					if !header && strings.HasSuffix(c.name, "names") {
+						continue
+					}
+					for _, withSchema := range []bool{false, true} {
+						reader := FromCsv(ctx).SetReader(strings.NewReader(c.text)).SetHeader(header).SetGuessDataTypeLen(guessLen).SetNullValues(nullValues)
+						if withSchema {
+							reader = reader.SetSchema(schema)
+						}
+						iod := reader.Read()
+						if iod.Error == nil || !strings.Contains(iod.Error.Error(), c.line+":") {
+							t.Errorf("%s (guess length %d, nulls %v, header %v, schema %v): expected an error for %s, got %v",
+								c.name, guessLen, nullValues, header, withSchema, c.line, iod.Error)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// A schema has a type for every column of the file.
+func Test_IoCsv_ReadSchemaOfAnotherLength(t *testing.T) {
+	for _, n := range []int{1, 3} {
+		for _, nullValues := range []bool{false, true} {
+			for _, header := range []bool{true, false} {
+				text := "1,2\n3,4\n"
+				if header {
+					text = "a,b\n" + text
+				}
+				iod := FromCsv(ctx).SetReader(strings.NewReader(text)).SetHeader(header).SetNullValues(nullValues).
+					SetSchema(int64Schema(n)).Read()
+				if iod.Error == nil || !strings.Contains(iod.Error.Error(), "schema") {
+					t.Errorf("%d types for 2 columns, header %v: expected an error about the schema, got %v", n, header, iod.Error)
+				}
+			}
+		}
+	}
+}
+
+// Whatever the lengths of the rows are, the reader returns an error or columns
+// of the same length. There is also an error for a cell that does not have the type
+// of the first rows.
+func Test_IoCsv_ReadRandomRows(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	for round := 0; round < 3000; round++ {
+		rows := make([]string, 1+rng.Intn(5))
+		lengths := map[int]bool{}
+		for i := range rows {
+			n := 2
+			if rng.Intn(4) == 0 {
+				n = 1 + rng.Intn(4)
+			}
+			lengths[n] = true
+			fields := make([]string, n)
+			for j := range fields {
+				fields[j] = []string{"1", "2.5", "x", "true", "2020-01-01", "7"}[rng.Intn(6)]
+			}
+			rows[i] = strings.Join(fields, ",")
+		}
+		text := strings.Join(rows, "\n") + "\n"
+		header := rng.Intn(2) == 0
+		guessLen := 1 + rng.Intn(5)
+
+		iod := FromCsv(ctx).SetReader(strings.NewReader(text)).SetHeader(header).SetGuessDataTypeLen(guessLen).SetNullValues(true).Read()
+		if len(lengths) > 1 {
+			if iod.Error == nil {
+				t.Fatalf("expected an error for\n%s", text)
+			}
+			continue
+		}
+		if iod.Error != nil {
+			if guessLen < len(rows) && strings.Contains(iod.Error.Error(), "is not of type") {
+				continue
+			}
+			t.Fatalf("%v for\n%s", iod.Error, text)
+		}
+		want := len(rows)
+		if header {
+			want--
+		}
+		for _, s := range iod.Series {
+			if s.Len() != want {
+				t.Fatalf("expected %d rows, got %d for\n%s", want, s.Len(), text)
+			}
+		}
+	}
+}
+
+// A file with only a header has columns without rows, and so does the result
+// of SetRows(0).
+func Test_IoCsv_ReadNoRows(t *testing.T) {
+	for name, reader := range map[string]*CsvReader{
+		"only a header":       FromCsv(ctx).SetReader(strings.NewReader("a,b\n")),
+		"SetRows(0)":          FromCsv(ctx).SetReader(strings.NewReader("a,b\n1,2\n")).SetRows(0),
+		"SetRows(0), schema":  FromCsv(ctx).SetReader(strings.NewReader("a,b\n1,2\n")).SetRows(0).SetSchema(int64Schema(2)),
+		"only a header, null": FromCsv(ctx).SetReader(strings.NewReader("a,b\n")).SetNullValues(true),
+	} {
+		iod := reader.SetHeader(true).Read()
+		if iod.Error != nil {
+			t.Errorf("%s: %v", name, iod.Error)
+			continue
+		}
+		if len(iod.Series) != 2 || iod.SeriesMeta[0].Name != "a" || iod.SeriesMeta[1].Name != "b" || iod.Series[0].Len() != 0 || iod.Series[1].Len() != 0 {
+			t.Errorf("%s: expected the columns a and b without rows, got %v", name, iod.SeriesMeta)
+		}
+	}
+
+	// A guess length that is not positive means one row.
+	iod := FromCsv(ctx).SetReader(strings.NewReader("a,b\n1,2\n3,4\n")).SetHeader(true).SetGuessDataTypeLen(0).Read()
+	if iod.Error != nil || len(iod.Series) != 2 || iod.Series[1].Len() != 2 || iod.Series[1].Type() != meta.Int64Type {
+		t.Errorf("SetGuessDataTypeLen(0): expected two Int64 columns of two rows, got %v, error %v", iod.SeriesMeta, iod.Error)
+	}
+}
+
+// A time is the same after it is written and read. Its fraction of a second was lost, and
+// a time in another zone than UTC came back as another time.
+func Test_IoCsv_TimesKeepTheirValue(t *testing.T) {
+	zone := time.FixedZone("two hours east", 2*60*60)
+	times := []time.Time{
+		time.Date(2020, 1, 31, 10, 20, 30, 0, time.UTC),
+		time.Date(2020, 1, 31, 10, 20, 30, 123456789, time.UTC),
+		time.Date(2020, 1, 31, 10, 20, 30, 500000000, time.UTC),
+		time.Date(2020, 1, 1, 0, 30, 0, 0, zone),
+		time.Date(2020, 7, 1, 12, 0, 0, 1000, zone),
+		{},
+	}
+	nulls := []bool{false, false, false, false, false, true}
+	iod := NewIoData(ctx)
+	iod.AddSeries(series.NewSeriesTime(times, nulls, true, ctx), SeriesMeta{Name: "at"})
+
+	var b bytes.Buffer
+	if err := iod.ToCsv().SetEol("\n").SetNaText("").SetWriter(&b).Write(); err != nil {
+		t.Fatal(err)
+	}
+	want := "at\n2020-01-31 10:20:30\n2020-01-31 10:20:30.123456789\n2020-01-31 10:20:30.5\n" +
+		"2019-12-31 22:30:00\n2020-07-01 10:00:00.000001\n\"\"\n"
+	if b.String() != want {
+		t.Errorf("expected\n%s\ngot\n%s", want, b.String())
+	}
+
+	back := FromCsv(ctx).SetReader(&b).SetNullValues(true).Read()
+	if back.Error != nil {
+		t.Fatal(back.Error)
+	}
+	for i, got := range elements(back.Series[0]) {
+		if at, ok := got.(time.Time); ok == nulls[i] || ok && !at.Equal(times[i]) {
+			t.Errorf("row %d: expected %v (null %v), got %v", i, times[i], nulls[i], got)
+		}
+	}
+}
+
+// The format of the writer is used before the one of the column, and the one of the column
+// before the one of the context. SetDateTimeFormat of the writer had no effect.
+func Test_IoCsv_WriteTimeFormats(t *testing.T) {
+	at := time.Date(2020, 1, 31, 10, 20, 30, 500000000, time.FixedZone("two hours east", 2*60*60))
+	for _, c := range []struct{ before, after, column, writer, want string }{
+		{want: "2020-01-31 08:20:30.5"},
+		{before: "2006", want: "2020"},
+		{after: "2006", want: "2020"},
+		{column: "02/01/2006", want: "31/01/2020"},
+		{before: "2006", column: "02/01/2006", want: "31/01/2020"},
+		{after: "2006", column: "02/01/2006", want: "31/01/2020"},
+		{writer: time.RFC3339Nano, want: "2020-01-31T10:20:30.5+02:00"},
+		{after: "2006", column: "02/01/2006", writer: "15:04", want: "10:20"},
+		{writer: enchanter.DATE_TIME_FORMAT, want: "2020-01-31 10:20:30"},
+		{column: "02/01/2006", writer: enchanter.DATE_TIME_FORMAT, want: "2020-01-31 10:20:30"},
+	} {
+		ctx := enchanter.NewContext()
+		if c.before != "" {
+			ctx.SetDateTimeFormat(c.before)
+		}
+		var s series.Series = series.NewSeriesTime([]time.Time{at}, nil, true, ctx)
+		if c.after != "" {
+			ctx.SetDateTimeFormat(c.after)
+		}
+		if c.column != "" {
+			s = s.(series.Times).SetTimeFormat(c.column)
+		}
+		iod := NewIoData(ctx)
+		iod.AddSeries(s, SeriesMeta{Name: "at"})
+
+		var b bytes.Buffer
+		w := iod.ToCsv().SetEol("\n").SetWriter(&b)
+		if c.writer != "" {
+			w.SetDateTimeFormat(c.writer)
+		}
+		if err := w.Write(); err != nil {
+			t.Fatal(err)
+		}
+		if want := "at\n" + c.want + "\n"; b.String() != want {
+			t.Errorf("%+v: got %q", c, b.String())
+		}
+	}
+}
+
+// failsOnce is a reader that returns an error, and then the end of the file.
+type failsOnce struct{ err error }
+
+func (r *failsOnce) Read([]byte) (int, error) {
+	err := r.err
+	r.err = io.EOF
+	return 0, err
+}
+
+// Excel and other programs start a UTF-8 file with a byte order mark. It was a part of the
+// first name, so that Select("id") did not find the column, and a quoted first name was an
+// error.
+func Test_IoCsv_ReadByteOrderMark(t *testing.T) {
+	for text, want := range map[string]string{
+		"\ufeffid,name\n1,x\n2,y\n":             "id Int64 [1 2], name String [x y]",
+		"\ufeff\"id\",name\n1,x\n2,y\n":         "id Int64 [1 2], name String [x y]",
+		"id,name\n1,x\n2,y\n":                   "id Int64 [1 2], name String [x y]",
+		"id,\ufeffname\n1,\ufeffx\n2,y\n":       "id Int64 [1 2], \ufeffname String [\ufeffx y]",
+		"\ufeff\ufeffid,name\n1,x\n2,y\n":       "\ufeffid Int64 [1 2], name String [x y]",
+		"\xef\xbb,name\n1,x\n2,y\n":             "\xef\xbb Int64 [1 2], name String [x y]",
+		"\ufeff1,x\n2,y\n" + "no header":        "Column 1 Int64 [1 2], Column 2 String [x y]",
+		"\ufeffid\n" + strings.Repeat("7\n", 3): "id Int64 [7 7 7]",
+	} {
+		text, noHeader := strings.CutSuffix(text, "no header")
+		iod := FromCsv(ctx).SetReader(strings.NewReader(text)).SetHeader(!noHeader).Read()
+		if iod.Error != nil {
+			t.Errorf("%q: %v", text, iod.Error)
+			continue
+		}
+		columns := []string{}
+		for i, s := range iod.Series {
+			columns = append(columns, fmt.Sprintf("%s %v %v", iod.SeriesMeta[i].Name, s.Type(), s.DataAsString()))
+		}
+		if got := strings.Join(columns, ", "); got != want {
+			t.Errorf("%q:\nexpected %q\ngot      %q", text, want, got)
+		}
+	}
+
+	// An error in the first bytes is not lost.
+	want := errors.New("connection reset")
+	for _, start := range []string{"", "a"} {
+		if iod := FromCsv(ctx).SetReader(io.MultiReader(strings.NewReader(start), &failsOnce{err: want})).Read(); !errors.Is(iod.Error, want) {
+			t.Errorf("after %q: expected the error %q, got %v", start, want, iod.Error)
+		}
+	}
+
+	// A file with only the mark is an empty file.
+	empty, mark := FromCsv(ctx).SetReader(strings.NewReader("")).Read(), FromCsv(ctx).SetReader(strings.NewReader("\ufeff")).Read()
+	if fmt.Sprint(empty.Error) != fmt.Sprint(mark.Error) || len(empty.Series) != len(mark.Series) {
+		t.Errorf("expected %v and %d columns, got %v and %d", empty.Error, len(empty.Series), mark.Error, len(mark.Series))
+	}
+}
+
+// These rules are described at CsvReader.
+func Test_IoCsv_ReadLineBreaks(t *testing.T) {
+	for _, eol := range []string{"\n", "\r\n"} {
+		text := strings.ReplaceAll("a\n\"two\nlines\"\n\n\"\"\nlast\n", "\n", eol)
+		iod := FromCsv(ctx).SetReader(strings.NewReader(text)).Read()
+		if iod.Error != nil {
+			t.Fatal(iod.Error)
+		}
+		if want, got := []any{"two\nlines", "", "last"}, elements(iod.At(0)); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: expected %q, got %q", text, want, got)
+		}
 	}
 }

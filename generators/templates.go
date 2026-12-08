@@ -6,7 +6,10 @@ package series
 
 import (
 	"fmt"
+	"slices"
+	{{- if or (eq .SeriesName "Times") (eq .SeriesName "Durations")}}
 	"time"
+	{{- end}}
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
@@ -56,30 +59,22 @@ func (s {{.SeriesName}}) Err() error {
 	return nil
 }
 
-// Return the partition of the series.
+// Partition returns the groups of the series, or nil when it is not grouped.
 func (s {{.SeriesName}}) Partition() SeriesPartition {
+	if s.partition == nil {
+		return nil // and not a nil pointer, which is different from nil
+	}
 	return s.partition
 }
 
 // Return if the series has null values.
 func (s {{.SeriesName}}) HasNull() bool {
-	for _, v := range s.nullMask {
-		if v != 0 {
-			return true
-		}
-	}
-	return false
+	return hasNull(s.nullMask, len(s.data))
 }
 
 // Return the number of null values in the series.
 func (s {{.SeriesName}}) NullCount() int {
-	count := 0
-	for _, x := range s.nullMask {
-		for ; x != 0; x >>= 1 {
-			count += int(x & 1)
-		}
-	}
-	return count
+	return countNulls(s.nullMask, len(s.data))
 }
 
 // Return if the element at index i is null.
@@ -90,12 +85,12 @@ func (s {{.SeriesName}}) IsNull(i int) bool {
 	return false
 }
 
-// Return the null mask of the series.
 // PackedNullMask returns the bit-packed null mask as a view: bit set
 // means null, and the mask is empty when the series is not nullable.
-// Callers must not modify it.
+// The bits behind the last element have no meaning. Callers must not
+// modify the mask.
 func (s {{.SeriesName}}) PackedNullMask() []uint8 {
-	return s.nullMask
+	return slices.Clip(s.nullMask)
 }
 
 func (s {{.SeriesName}}) NullMask() []bool {
@@ -115,6 +110,13 @@ func (s {{.SeriesName}}) SetNullMask(mask []bool) Series {
 	if s.partition != nil {
 		return Errors{"{{.SeriesName}}.SetNullMask: cannot set values on a grouped series"}
 	}
+
+	if len(mask) > len(s.data) {
+		return Errors{fmt.Sprintf("{{.SeriesName}}.SetNullMask: the mask has %d elements, the series has %d", len(mask), len(s.data))}
+	}
+
+	// Nulls have a place in the sort order, and they may have moved.
+	s.sorted = enchanter.SORTED_NONE
 
 	if s.isNullable {
 		for k, v := range mask {
@@ -156,6 +158,8 @@ func (s {{.SeriesName}}) MakeNonNullable() Series {
 	if s.isNullable {
 		s.isNullable = false
 		s.nullMask = make([]uint8, 0)
+		// The values that were under the nulls are in no order.
+		s.sorted = enchanter.SORTED_NONE
 	}
 	return s
 }
@@ -165,101 +169,120 @@ func (s {{.SeriesName}}) Get(i int) any {
 	return {{if .IsGoTypePtr}}*{{end}}s.data[i]
 }
 
-// Append appends a value or a slice of values to the series.
+// Append returns the series with elements added at the end: a value, a slice of
+// values, a nullable value, a slice of nullable values or a series. nil adds a
+// null.
 func (s {{.SeriesName}}) Append(v any) Series {
 	if s.partition != nil {
 		return Errors{"{{.SeriesName}}.Append: cannot append values to a grouped series"}
 	}
+	{{- if eq .SeriesName "Strings"}}
+	if s.ctx == nil && hasTexts(v) {
+		return Errors{"Strings.Append: a text needs a series with a context"}
+	}
+	{{- end}}
 
 	switch v := v.(type) {
 	case nil:
-		s.data = append(s.data, {{.DefaultValue}})
-		s = s.MakeNullable().({{.SeriesName}})
-		if len(s.data) > len(s.nullMask)<<3 {
-			s.nullMask = append(s.nullMask, 0)
-		}
-		s.nullMask[(len(s.data)-1)>>3] |= 1 << uint8((len(s.data)-1)%8)
+		return s.extend([]{{.SeriesGoTypeStr}}{ {{- .DefaultValue -}} }, true, []uint8{1})
 
 	case NAs:
-		s.isNullable, s.nullMask = utils.MergeNullMasks(len(s.data), s.isNullable, s.nullMask, v.Len(), true, utils.BinVecInit(v.Len(), true))
+		data := make([]{{.SeriesGoTypeStr}}, v.Len())
 		{{if eq .SeriesName "Strings" -}}
 		// Null string elements hold the interned NA text by convention;
 		// a nil pointer here crashes the first operator that reads it.
-		na := s.ctx.StringPool.Put(enchanter.NA_TEXT)
-		for i := 0; i < v.Len(); i++ {
-			s.data = append(s.data, na)
+		if len(data) > 0 {
+			na := s.ctx.StringPool.Put(enchanter.NA_TEXT)
+			for i := range data {
+				data[i] = na
+			}
 		}
-		{{- else -}}
-		s.data = append(s.data, make([]{{.SeriesGoTypeStr}}, v.Len())...)
-		{{- end}}
+		{{end -}}
+		return s.extend(data, true, utils.BinVecInit(len(data), true))
 
 	case {{.SeriesGoOuterTypeStr}}:
 		{{if eq .SeriesName "Strings" -}}
-		s.data = append(s.data, s.ctx.StringPool.Put(v))
+		return s.extend([]*string{s.ctx.StringPool.Put(v)}, false, nil)
 		{{- else -}}
-		s.data = append(s.data, v)
+		return s.extend([]{{.SeriesGoTypeStr}}{v}, false, nil)
 		{{- end}}
-		if s.isNullable && len(s.data) > len(s.nullMask)<<3 {
-			s.nullMask = append(s.nullMask, 0)
-		}
 
 	case []{{.SeriesGoOuterTypeStr}}:
 		{{if eq .SeriesName "Strings" -}}
-		s.data = append(s.data, make([]*string, len(v))...)
+		data := make([]*string, len(v))
 		for i, str := range v {
-			s.data[len(s.data)-len(v)+i] = s.ctx.StringPool.Put(str)
+			data[i] = s.ctx.StringPool.Put(str)
 		}
+		return s.extend(data, false, nil)
 		{{- else -}}
-		s.data = append(s.data, v...)
+		return s.extend(v, false, nil)
 		{{- end}}
-		if s.isNullable && len(s.data) > len(s.nullMask)<<3 {
-			s.nullMask = append(s.nullMask, make([]uint8, (len(s.data)>>3)-len(s.nullMask))...)
-		}
 
 	case {{.SeriesNullableTypeStr}}:
-		{{if eq .SeriesName "Strings" -}}
-		s.data = append(s.data, s.ctx.StringPool.Put(v.Value))
-		{{- else -}}
-		s.data = append(s.data, v.Value)
-		{{- end}}
-		s = s.MakeNullable().({{.SeriesName}})
-		if len(s.data) > len(s.nullMask)<<3 {
-			s.nullMask = append(s.nullMask, 0)
-		}
-		if !v.Valid {
-			s.nullMask[(len(s.data)-1)>>3] |= 1 << uint8((len(s.data)-1)%8)
-		}
+		return s.Append([]{{.SeriesNullableTypeStr}}{v})
 
 	case []{{.SeriesNullableTypeStr}}:
-		ssize := len(s.data)
-		s.data = append(s.data, make([]{{.SeriesGoTypeStr}}, len(v))...)
-		s = s.MakeNullable().({{.SeriesName}})
-		if len(s.data) > len(s.nullMask)<<3 {
-			s.nullMask = append(s.nullMask, make([]uint8, (len(s.data)>>3)-len(s.nullMask)+1)...)
-		}
-		for i, b := range v {
+		data := make([]{{.SeriesGoTypeStr}}, len(v))
+		nulls := utils.BinVecInit(len(v), false)
+		for i, e := range v {
 			{{if eq .SeriesName "Strings" -}}
-			s.data[ssize+i] = s.ctx.StringPool.Put(b.Value)
+			data[i] = s.ctx.StringPool.Put(e.Value)
 			{{- else -}}
-			s.data[ssize+i] = b.Value
+			data[i] = e.Value
 			{{- end}}
-			if !b.Valid {
-				s.nullMask[(ssize+i)>>3] |= 1 << uint8((ssize+i)%8)
+			if !e.Valid {
+				nulls[i>>3] |= 1 << uint(i%8)
 			}
 		}
+		return s.extend(data, true, nulls)
 
 	case {{.SeriesName}}:
 		if s.ctx != v.ctx {
 			return Errors{"{{.SeriesName}}.Append: cannot append {{.SeriesName}} from different contexts"}
 		}
+		if !v.isNullable {
+			return s.extend(v.data, false, nil)
+		}
+		return s.extend(v.data, true, v.nullMask)
 
-		s.isNullable, s.nullMask = utils.MergeNullMasks(len(s.data), s.isNullable, s.nullMask, len(v.data), v.isNullable, v.nullMask)
-		s.data = append(s.data, v.data...)
+	case Errors:
+		return v
 
 	default:
 		return Errors{fmt.Sprintf("{{.SeriesName}}.Append: invalid type %T", v)}
 	}
+}
 
+// extend returns the series with the given elements added at the end. The
+// result is nullable when the series or the elements are. nulls is the null
+// mask of the elements, or nil when none of them is null.
+//
+// The elements and the mask in use are never written to. The room behind them
+// is used only after claiming it: another series may have been extended from
+// the same one.
+func (s {{.SeriesName}}) extend(data []{{.SeriesGoTypeStr}}, nullable bool, nulls []uint8) Series {
+	if nullable {
+		s = s.MakeNullable().({{.SeriesName}})
+	}
+
+	n := len(s.data)
+	if len(data) == 0 {
+		if s.tail == nil { // not made by Append, so it can be in use elsewhere
+			s = s.Copy().({{.SeriesName}})
+			s.tail = utils.NewTail(n)
+		}
+		return s
+	}
+
+	if !s.tail.Claim(n, n+len(data)) {
+		s.data = slices.Clip(s.data) // without capacity, append copies
+		s.nullMask = copyMask(s.nullMask)
+		s.tail = utils.NewTail(n + len(data))
+	}
+	s.data = append(s.data, data...)
+	if s.isNullable {
+		s.nullMask = utils.BinVecAppend(s.nullMask, n, nulls, len(data))
+	}
 	s.sorted = enchanter.SORTED_NONE
 	return s
 }
@@ -298,7 +321,7 @@ func (s {{.SeriesName}}) Data() any {
 	}
 	return data
 	{{- else -}}
-	return s.data
+	return slices.Clip(s.data)
 	{{- end}}
 }
 
@@ -309,18 +332,14 @@ func (s {{.SeriesName}}) Copy() Series {
 	nullMask := make([]uint8, len(s.nullMask))
 	copy(nullMask, s.nullMask)
 
-	return {{.SeriesName}}{
-		isNullable: s.isNullable,
-		sorted:     s.sorted,
-		data:       data,
-		nullMask:   nullMask,
-		partition:  s.partition,
-		ctx:        s.ctx,
-	}
+	s.data = data
+	s.nullMask = nullMask
+	s.tail = nil
+	return s
 }
 
 func (s {{.SeriesName}}) GetData() []{{.SeriesGoTypeStr}} {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 // Ungroup the series.
@@ -335,16 +354,21 @@ var TEMPLATE_FILTERS = `
 
 // Filters out the elements by the given mask.
 // Mask can be Bools, Ints, bool slice or a int slice.
+// A null in a Bools mask drops the element.
 func (s {{.SeriesName}}) Filter(mask any) Series {
 	switch mask := mask.(type) {
 	case Bools:
-		return s.filterBoolSlice(mask.data)
+		return s.filterBoolSlice(mask.selection())
+	case NAs:
+		return s.filterBoolSlice(mask.selection())
 	case Ints:
-		return s.filterIntSlice(mask.data, true)
+		return s.filterIntSlice(mask.positions(), true)
 	case []bool:
 		return s.filterBoolSlice(mask)
 	case []int:
 		return s.filterIntSlice(mask, true)
+	case Errors:
+		return mask
 	default:
 		return Errors{fmt.Sprintf("{{.SeriesName}}.Filter: invalid type %T", mask)}
 	}
@@ -354,6 +378,9 @@ func (s {{.SeriesName}}) filterBoolSlice(mask []bool) Series {
 	if len(mask) != len(s.data) {
 		return Errors{fmt.Sprintf("{{.SeriesName}}.Filter: mask length (%d) does not match series length (%d)", len(mask), len(s.data))}
 	}
+
+	// The groups are lists of rows of the source.
+	s.partition = nil
 
 	elementCount := 0
 	for _, v := range mask {
@@ -394,14 +421,23 @@ func (s {{.SeriesName}}) filterBoolSlice(mask []bool) Series {
 
 	s.data = data
 	s.nullMask = nullMask
+	s.tail = nil
 
 	return s
 }
 
 func (s {{.SeriesName}}) filterIntSlice(indexes []int, check bool) Series {
+	// The groups are lists of rows of the source, and the result is sorted
+	// only when the rows are taken in order.
+	s.partition = nil
+	if s.sorted != enchanter.SORTED_NONE && !slices.IsSorted(indexes) {
+		s.sorted = enchanter.SORTED_NONE
+	}
+
 	if len(indexes) == 0 {
 		s.data = make([]{{.SeriesGoTypeStr}}, 0)
 		s.nullMask = make([]uint8, 0)
+		s.tail = nil
 		return s
 	}
 
@@ -439,284 +475,28 @@ func (s {{.SeriesName}}) filterIntSlice(indexes []int, check bool) Series {
 
 	s.data = data
 	s.nullMask = nullMask
+	s.tail = nil
 
 	return s
 }
 `
 
 var TEMPLATE_MAPS = `
-// Apply the given function to each element of the series.
+// Map returns the results of the function for each element of the series.
 func (s {{.SeriesName}}) Map(f enchanter.MapFunc) Series {
-	if len(s.data) == 0 {
-		return s
-	}
-
-	v := f(s.Get(0))
-	switch v.(type) {
-	case bool:
-		data := make([]bool, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(bool)
-		}
-
-		return Bools{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   s.nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case int:
-		data := make([]int, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(int)
-		}
-
-		return Ints{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   s.nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case int64:
-		data := make([]int64, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(int64)
-		}
-
-		return Int64s{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   s.nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case float64:
-		data := make([]float64, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(float64)
-		}
-
-		return Float64s{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   s.nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case string:
-		data := make([]*string, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = s.ctx.StringPool.Put(f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(string))
-		}
-
-		return Strings{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   s.nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case time.Time:
-		data := make([]time.Time, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f({{if .IsGoTypePtr}}*{{end}}s.data[i]).(time.Time)
-		}
-
-		return Times{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   s.nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case time.Duration:
-		data := make([]time.Duration, len(s.data))
-		for i := 0; i < len(s.data); i++ {
-			data[i] = f(s.data[i]).(time.Duration)
-		}
-
-		return Durations{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   s.nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	default:
-		return Errors{fmt.Sprintf("{{.SeriesName}}.Map: Unsupported type %T", v)}
-	}
+	return mapSeries("{{.SeriesName}}.Map", s, {{if eq .SeriesName "Times"}}s.timeFormat{{else}}""{{end}}, func(i int) (any, bool) {
+		return f({{if .IsGoTypePtr}}*{{end}}s.data[i]), s.IsNull(i)
+	})
 }
 
-// Apply the given function to each element of the series.
+// MapNull returns the results of the function for each element of the series. The function
+// also gets and returns if the element is null.
 func (s {{.SeriesName}}) MapNull(f enchanter.MapFuncNull) Series {
-	if len(s.data) == 0 {
-		return s
-	}
-
-	if !s.isNullable {
+	if len(s.data) > 0 && !s.isNullable {
 		return Errors{"{{.SeriesName}}.MapNull: series is not nullable"}
 	}
-
-	v, isNull := f(s.Get(0), s.IsNull(0))
-	switch v.(type) {
-	case bool:
-		data := make([]bool, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = v.(bool)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Bools{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case int:
-		data := make([]int, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = v.(int)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Ints{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case int64:
-		data := make([]int64, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = v.(int64)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Int64s{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case float64:
-		data := make([]float64, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = v.(float64)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Float64s{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case string:
-		data := make([]*string, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = s.ctx.StringPool.Put(v.(string))
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Strings{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case time.Time:
-		data := make([]time.Time, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
-			data[i] = v.(time.Time)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Times{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	case time.Duration:
-		data := make([]time.Duration, len(s.data))
-		nullMask := make([]uint8, len(s.nullMask))
-		for i := 0; i < len(s.data); i++ {
-			v, isNull = f(s.data[i], s.IsNull(i))
-			data[i] = v.(time.Duration)
-			if isNull {
-				nullMask[i>>3] |= 1 << uint(i%8)
-			}
-		}
-
-		return Durations{
-			isNullable: true,
-			sorted:     enchanter.SORTED_NONE,
-			data:       data,
-			nullMask:   nullMask,
-			partition:  nil,
-			ctx:        s.ctx,
-		}
-
-	default:
-		return Errors{fmt.Sprintf("{{.SeriesName}}.MapNull: Unsupported type %T", v)}
-	}
+	return mapSeries("{{.SeriesName}}.MapNull", s, {{if eq .SeriesName "Times"}}s.timeFormat{{else}}""{{end}}, func(i int) (any, bool) {
+		return f({{if .IsGoTypePtr}}*{{end}}s.data[i], s.IsNull(i))
+	})
 }
 `

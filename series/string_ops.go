@@ -11,6 +11,9 @@ func (s Strings) And(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -27,6 +30,9 @@ func (s Strings) Or(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -45,6 +51,9 @@ func (s Strings) Mul(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -61,6 +70,9 @@ func (s Strings) Div(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -79,6 +91,9 @@ func (s Strings) Mod(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -96,6 +111,9 @@ func (s Strings) Exp(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -112,6 +130,9 @@ func (s Strings) Add(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -359,16 +380,16 @@ func (s Strings) Add(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -383,6 +404,9 @@ func (s Strings) Sub(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -400,6 +424,9 @@ func (s Strings) Eq(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -443,16 +470,16 @@ func (s Strings) Eq(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for equality %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -467,6 +494,9 @@ func (s Strings) Ne(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -510,16 +540,16 @@ func (s Strings) Ne(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for inequality %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -534,6 +564,9 @@ func (s Strings) Gt(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -577,16 +610,16 @@ func (s Strings) Gt(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -601,6 +634,9 @@ func (s Strings) Ge(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -644,16 +680,16 @@ func (s Strings) Ge(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -668,6 +704,9 @@ func (s Strings) Lt(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -711,16 +750,16 @@ func (s Strings) Lt(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -735,6 +774,9 @@ func (s Strings) Le(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -778,16 +820,16 @@ func (s Strings) Le(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -808,6 +850,9 @@ func (s Strings) Coalesce(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}

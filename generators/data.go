@@ -252,21 +252,21 @@ func GenerateOperationsData() map[string]SeriesFile {
 							SeriesName: "Bools",
 							SeriesType: meta.BoolType,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("b1 := float64(0)\nb2 := float64(0)\nif %s.data[%s] { b1 = 1 }\nif %s.data[%s] { b2 = 1 }\n%s[%s] = int64(math.Pow(b1, b2))", op1, op1Index, op2, op2Index, res, resIndex)}
+								return &ast.Ident{Name: fmt.Sprintf("b1 := int64(0)\nb2 := int64(0)\nif %s.data[%s] { b1 = 1 }\nif %s.data[%s] { b2 = 1 }\n%s[%s] = intPow(b1, b2)", op1, op1Index, op2, op2Index, res, resIndex)}
 							},
 						},
 						{
 							SeriesName: "Ints",
 							SeriesType: meta.IntType,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("b1 := float64(0)\nif %s.data[%s] { b1 = 1 }\n%s[%s] = int64(math.Pow(b1, float64(%s.data[%s])))", op1, op1Index, res, resIndex, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("b1 := int64(0)\nif %s.data[%s] { b1 = 1 }\n%s[%s] = intPow(b1, int64(%s.data[%s]))", op1, op1Index, res, resIndex, op2, op2Index)}
 							},
 						},
 						{
 							SeriesName: "Int64s",
 							SeriesType: meta.Int64Type,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("b1 := float64(0)\nif %s.data[%s] { b1 = 1 }\n%s[%s] = int64(math.Pow(b1, float64(%s.data[%s])))", op1, op1Index, res, resIndex, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("b1 := int64(0)\nif %s.data[%s] { b1 = 1 }\n%s[%s] = intPow(b1, int64(%s.data[%s]))", op1, op1Index, res, resIndex, op2, op2Index)}
 							},
 						},
 						{
@@ -630,14 +630,14 @@ func GenerateOperationsData() map[string]SeriesFile {
 							SeriesName: "Ints",
 							SeriesType: meta.IntType,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = math.Mod(float64(%s.data[%s]), float64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = intMod(int64(%s.data[%s]), int64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
 							},
 						},
 						{
 							SeriesName: "Int64s",
 							SeriesType: meta.Int64Type,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = math.Mod(float64(%s.data[%s]), float64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = intMod(int64(%s.data[%s]), int64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
 							},
 						},
 						{
@@ -657,21 +657,21 @@ func GenerateOperationsData() map[string]SeriesFile {
 							SeriesName: "Bools",
 							SeriesType: meta.BoolType,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("b2 := float64(0)\nif %s.data[%s] { b2 = 1 }\n%s[%s] = int64(math.Pow(float64(%s.data[%s]), b2))", op2, op2Index, res, resIndex, op1, op1Index)}
+								return &ast.Ident{Name: fmt.Sprintf("b2 := int64(0)\nif %s.data[%s] { b2 = 1 }\n%s[%s] = intPow(int64(%s.data[%s]), b2)", op2, op2Index, res, resIndex, op1, op1Index)}
 							},
 						},
 						{
 							SeriesName: "Ints",
 							SeriesType: meta.IntType,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = int64(math.Pow(float64(%s.data[%s]), float64(%s.data[%s])))", res, resIndex, op1, op1Index, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = intPow(int64(%s.data[%s]), int64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
 							},
 						},
 						{
 							SeriesName: "Int64s",
 							SeriesType: meta.Int64Type,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = int64(math.Pow(float64(%s.data[%s]), float64(%s.data[%s])))", res, resIndex, op1, op1Index, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = intPow(int64(%s.data[%s]), int64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
 							},
 						},
 						{
@@ -1037,14 +1037,14 @@ func GenerateOperationsData() map[string]SeriesFile {
 							SeriesName: "Ints",
 							SeriesType: meta.IntType,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = math.Mod(float64(%s.data[%s]), float64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = intMod(int64(%s.data[%s]), int64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
 							},
 						},
 						{
 							SeriesName: "Int64s",
 							SeriesType: meta.Int64Type,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = math.Mod(float64(%s.data[%s]), float64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = intMod(int64(%s.data[%s]), int64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
 							},
 						},
 						{
@@ -1064,21 +1064,21 @@ func GenerateOperationsData() map[string]SeriesFile {
 							SeriesName: "Bools",
 							SeriesType: meta.BoolType,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("b2 := float64(0)\nif %s.data[%s] { b2 = 1 }\n%s[%s] = int64(math.Pow(float64(%s.data[%s]), b2))", op2, op2Index, res, resIndex, op1, op1Index)}
+								return &ast.Ident{Name: fmt.Sprintf("b2 := int64(0)\nif %s.data[%s] { b2 = 1 }\n%s[%s] = intPow(int64(%s.data[%s]), b2)", op2, op2Index, res, resIndex, op1, op1Index)}
 							},
 						},
 						{
 							SeriesName: "Ints",
 							SeriesType: meta.IntType,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = int64(math.Pow(float64(%s.data[%s]), float64(%s.data[%s])))", res, resIndex, op1, op1Index, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = intPow(int64(%s.data[%s]), int64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
 							},
 						},
 						{
 							SeriesName: "Int64s",
 							SeriesType: meta.Int64Type,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = int64(math.Pow(float64(%s.data[%s]), float64(%s.data[%s])))", res, resIndex, op1, op1Index, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = intPow(int64(%s.data[%s]), int64(%s.data[%s]))", res, resIndex, op1, op1Index, op2, op2Index)}
 							},
 						},
 						{
@@ -2027,7 +2027,7 @@ func GenerateOperationsData() map[string]SeriesFile {
 							SeriesName: "Times",
 							SeriesType: meta.TimeType,
 							MakeOperation: func(res, resIndex, op1, op1Index, op2, op2Index string) ast.Expr {
-								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = %s.data[%s].Compare(%s.data[%s]) >= 1", res, resIndex, op1, op1Index, op2, op2Index)}
+								return &ast.Ident{Name: fmt.Sprintf("%s[%s] = %s.data[%s].Compare(%s.data[%s]) >= 0", res, resIndex, op1, op1Index, op2, op2Index)}
 							},
 						},
 					},

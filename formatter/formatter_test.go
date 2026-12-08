@@ -1,6 +1,7 @@
 package formatter
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -27,8 +28,47 @@ func Test_StringFormatter_NoValues(t *testing.T) {
 	}
 }
 
+// A null has the NA text, whatever its value is, and so has a value that is no number. The
+// text is as wide as the column.
+func Test_NumericFormatter_Nulls(t *testing.T) {
+	f := NewNumericFormatter().SetNaText("null")
+	for _, val := range []any{1, int64(1), 1.5, math.Inf(1), math.Inf(-1), math.NaN(), nil} {
+		if got := f.Format(6, val, true); got != "  null" {
+			t.Errorf("%v: expected %q, got %q", val, "  null", got)
+		}
+	}
+	for _, val := range []any{nil, "x", math.NaN()} {
+		if got := f.Format(6, val, false); got != "  null" {
+			t.Errorf("%v: expected %q, got %q", val, "  null", got)
+		}
+	}
+}
+
 // A null element must be padded to the requested width like any value,
 // otherwise the table row comes out shorter than its column.
+// The width is the number of characters. A NaN and infinity counted the bytes of their text.
+func Test_NumericFormatter_WidthOfTexts(t *testing.T) {
+	for _, c := range []struct {
+		values []any
+		want   int
+	}{
+		{[]any{math.NaN()}, 1},
+		{[]any{nil}, 1},
+		{[]any{math.Inf(1)}, 1},
+		{[]any{math.Inf(-1)}, 2},
+		{[]any{1.5, math.NaN(), math.Inf(-1)}, 5}, // 1.500
+	} {
+		f := NewNumericFormatter().SetNaText("—").SetInfText("∞")
+		for _, value := range c.values {
+			f.Push(value)
+		}
+		f.Compute()
+		if got := f.GetMaxWidth(); got != c.want {
+			t.Errorf("%v: expected the width %d, got %d", c.values, c.want, got)
+		}
+	}
+}
+
 func Test_StringFormatter_NaPadded(t *testing.T) {
 	f := NewStringFormatter()
 	want := enchanter.NA_TEXT + strings.Repeat(" ", 8-len(enchanter.NA_TEXT))

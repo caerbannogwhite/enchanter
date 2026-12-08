@@ -2,13 +2,14 @@ package series
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"sort"
-	"time"
-	"unsafe"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
+	"github.com/caerbannogwhite/enchanter/utils"
 )
 
 // Float64s represents a series of floats.
@@ -17,6 +18,7 @@ type Float64s struct {
 	sorted     enchanter.SeriesSortOrder
 	data       []float64
 	nullMask   []uint8
+	tail       *utils.Tail // guards the room behind data and nullMask
 	partition  *SeriesFloat64Partition
 	ctx        *enchanter.Context
 }
@@ -37,16 +39,19 @@ func (s Float64s) GetAsString(i int) string {
 }
 
 // Set the element at index i. The value v can be any belonging to types:
-// int8, int16, int, int, int64, float32, float64 and their nullable versions.
+// int8, int16, int32, int, int64, float32, float64 and the nullable versions of all but
+// int32.
 func (s Float64s) Set(i int, v any) Series {
 	if s.partition != nil {
 		return Errors{"Float64s.Set: cannot set values in a grouped series"}
 	}
 
+	null := false
 	switch val := v.(type) {
 	case nil:
 		s = s.MakeNullable().(Float64s)
-		s.nullMask[i>>3] |= 1 << uint(i%8)
+		_ = s.data[i] // a wrong index panics, as it does for a value
+		null = true
 
 	case int8:
 		s.data[i] = float64(val)
@@ -75,7 +80,7 @@ func (s Float64s) Set(i int, v any) Series {
 			s.data[i] = float64(val.Value)
 		} else {
 			s.data[i] = 0
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 		}
 
 	case enchanter.NullableInt16:
@@ -84,7 +89,7 @@ func (s Float64s) Set(i int, v any) Series {
 			s.data[i] = float64(val.Value)
 		} else {
 			s.data[i] = 0
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 		}
 
 	case enchanter.NullableInt:
@@ -93,7 +98,7 @@ func (s Float64s) Set(i int, v any) Series {
 			s.data[i] = float64(val.Value)
 		} else {
 			s.data[i] = 0
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 		}
 
 	case enchanter.NullableInt64:
@@ -102,7 +107,7 @@ func (s Float64s) Set(i int, v any) Series {
 			s.data[i] = float64(val.Value)
 		} else {
 			s.data[i] = 0
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 		}
 
 	case enchanter.NullableFloat32:
@@ -111,7 +116,7 @@ func (s Float64s) Set(i int, v any) Series {
 			s.data[i] = float64(val.Value)
 		} else {
 			s.data[i] = 0
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 		}
 
 	case enchanter.NullableFloat64:
@@ -120,13 +125,14 @@ func (s Float64s) Set(i int, v any) Series {
 			s.data[i] = val.Value
 		} else {
 			s.data[i] = 0
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 		}
 
 	default:
 		return Errors{fmt.Sprintf("Float64s.Set: invalid type %T", v)}
 	}
 
+	markNull(s.nullMask, i, null)
 	s.sorted = enchanter.SORTED_NONE
 	return s
 }
@@ -135,7 +141,7 @@ func (s Float64s) Set(i int, v any) Series {
 
 // Return the underlying data as a slice of float64.
 func (s Float64s) Float64s() []float64 {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 // Return the underlying data as a slice of NullableFloat64.
@@ -179,45 +185,40 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.IntType:
-		data := make([]int, len(s.data))
-		for i, v := range s.data {
-			data[i] = int(v)
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, enchanter.SORTED_NONE, floatToInt)
 		return Ints{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.Int64Type:
-		data := make([]int64, len(s.data))
-		for i, v := range s.data {
-			data[i] = int64(v)
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, enchanter.SORTED_NONE, floatToInt64)
 		return Int64s{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.Float64Type:
-		return s
+		return s.Copy()
 
 	case meta.StringType:
+		if s.ctx == nil && len(s.data) > 0 {
+			return Errors{"Float64s.Cast: a text needs a series with a context"}
+		}
 		data := make([]*string, len(s.data))
 		if s.isNullable {
 			for i, v := range s.data {
@@ -237,37 +238,29 @@ func (s Float64s) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.TimeType:
-		data := make([]time.Time, len(s.data))
-		for i, v := range s.data {
-			data[i] = time.Unix(0, int64(v))
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, enchanter.SORTED_NONE, floatToTime)
 		return Times{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.DurationType:
-		data := make([]time.Duration, len(s.data))
-		for i, v := range s.data {
-			data[i] = time.Duration(v)
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, enchanter.SORTED_NONE, floatToDuration)
 		return Durations{
-			isNullable: s.isNullable,
-			sorted:     enchanter.SORTED_NONE,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -300,7 +293,8 @@ func (s Float64s) Group() Series {
 	// Define the worker callback
 	worker := func(threadNum, start, end int, map_ map[int64][]int) {
 		for i := start; i < end; i++ {
-			map_[*(*int64)(unsafe.Pointer((&s.data[i])))] = append(map_[*(*int64)(unsafe.Pointer((&s.data[i])))], i)
+			key := int64(utils.FloatKey(s.data[i]))
+			map_[key] = append(map_[key], i)
 		}
 	}
 
@@ -310,7 +304,8 @@ func (s Float64s) Group() Series {
 			if s.IsNull(i) {
 				(*nulls) = append((*nulls), i)
 			} else {
-				map_[*(*int64)(unsafe.Pointer((&s.data[i])))] = append(map_[*(*int64)(unsafe.Pointer((&s.data[i])))], i)
+				key := int64(utils.FloatKey(s.data[i]))
+				map_[key] = append(map_[key], i)
 			}
 		}
 	}
@@ -327,49 +322,13 @@ func (s Float64s) Group() Series {
 }
 
 func (s Float64s) GroupBy(partition SeriesPartition) Series {
-	// collect all keys
-	otherIndeces := partition.GetMap()
-	keys := make([]int64, len(otherIndeces))
-	i := 0
-	for k := range otherIndeces {
-		keys[i] = k
-		i++
+	if partition == nil {
+		return s
 	}
 
-	// Define the worker callback
-	worker := func(threadNum, start, end int, map_ map[int64][]int) {
-		var newHash int64
-		for _, h := range keys[start:end] { // keys is defined outside the function
-			for _, index := range otherIndeces[h] { // otherIndeces is defined outside the function
-				newHash = *(*int64)(unsafe.Pointer((&(s.data)[index]))) + enchanter.HASH_MAGIC_NUMBER + (h << 13) + (h >> 4)
-				map_[newHash] = append(map_[newHash], index)
-			}
-		}
+	s.partition = &SeriesFloat64Partition{
+		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) uint64 { return utils.FloatKey(s.data[i]) }),
 	}
-
-	// Define the worker callback for nulls
-	workerNulls := func(threadNum, start, end int, map_ map[int64][]int, nulls *[]int) {
-		var newHash int64
-		for _, h := range keys[start:end] { // keys is defined outside the function
-			for _, index := range otherIndeces[h] { // otherIndeces is defined outside the function
-				if s.IsNull(index) {
-					newHash = enchanter.HASH_MAGIC_NUMBER_NULL + (h << 13) + (h >> 4)
-				} else {
-					newHash = *(*int64)(unsafe.Pointer((&(s.data)[index]))) + enchanter.HASH_MAGIC_NUMBER + (h << 13) + (h >> 4)
-				}
-				map_[newHash] = append(map_[newHash], index)
-			}
-		}
-	}
-
-	newPartition := SeriesFloat64Partition{
-		partition: seriesGroupBy(
-			enchanter.THREADS_NUMBER, enchanter.MINIMUM_PARALLEL_SIZE_1, len(keys), s.HasNull(),
-			worker, workerNulls),
-	}
-
-	s.partition = &newPartition
-
 	return s
 }
 
@@ -385,7 +344,9 @@ func (s Float64s) Less(i, j int) bool {
 		}
 	}
 
-	return s.data[i] < s.data[j]
+	// NaN comes after every number.
+	a, b := s.data[i], s.data[j]
+	return a < b || (math.IsNaN(b) && !math.IsNaN(a))
 }
 
 func (s Float64s) Equal(i, j int) bool {
@@ -398,7 +359,9 @@ func (s Float64s) Equal(i, j int) bool {
 		}
 	}
 
-	return s.data[i] == s.data[j]
+	// In the sort order a NaN equals a NaN, like a null equals a null.
+	a, b := s.data[i], s.data[j]
+	return a == b || (math.IsNaN(a) && math.IsNaN(b))
 }
 
 func (s Float64s) Swap(i, j int) {
@@ -419,18 +382,21 @@ func (s Float64s) Swap(i, j int) {
 	s.data[i], s.data[j] = s.data[j], s.data[i]
 }
 
+// Sort returns a new series with the elements in ascending order, nulls last.
 func (s Float64s) Sort() Series {
-	if s.sorted != enchanter.SORTED_ASC {
-		sort.Sort(s)
-		s.sorted = enchanter.SORTED_ASC
-	}
+	s = s.Copy().(Float64s)
+	s.partition = nil
+	sort.Sort(s)
+	s.sorted = enchanter.SORTED_ASC
 	return s
 }
 
+// SortRev returns a new series with the elements in descending order, nulls
+// first.
 func (s Float64s) SortRev() Series {
-	if s.sorted != enchanter.SORTED_DESC {
-		sort.Sort(sort.Reverse(s))
-		s.sorted = enchanter.SORTED_DESC
-	}
+	s = s.Copy().(Float64s)
+	s.partition = nil
+	sort.Sort(sort.Reverse(s))
+	s.sorted = enchanter.SORTED_DESC
 	return s
 }

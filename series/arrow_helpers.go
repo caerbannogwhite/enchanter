@@ -6,6 +6,7 @@ import (
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/memory"
+	"github.com/caerbannogwhite/enchanter/arrowutil"
 )
 
 // buildArrowFloat64 builds an Arrow Float64 array from a Go slice and enchanter null mask.
@@ -109,9 +110,16 @@ func buildArrowString(alloc memory.Allocator, data []*string, isNullable bool, n
 }
 
 // buildArrowTimestamp builds an Arrow Timestamp array from a Go time.Time slice and enchanter null mask.
-// Arrow timestamps are stored as int64 nanoseconds since epoch.
+// Arrow timestamps are stored as int64 nanoseconds since epoch, or as microseconds
+// when one of the times does not fit (see arrowutil.TimestampType).
 func buildArrowTimestamp(alloc memory.Allocator, data []time.Time, isNullable bool, nullMask []uint8) *array.Timestamp {
-	builder := array.NewTimestampBuilder(alloc, &arrow.TimestampType{Unit: arrow.Nanosecond})
+	typ := arrowutil.TimestampType(data, nullMask)
+	number := time.Time.UnixNano
+	if typ.Unit == arrow.Microsecond {
+		number = time.Time.UnixMicro
+	}
+
+	builder := array.NewTimestampBuilder(alloc, typ)
 	defer builder.Release()
 	builder.Reserve(len(data))
 	if isNullable && len(nullMask) > 0 {
@@ -119,12 +127,12 @@ func buildArrowTimestamp(alloc memory.Allocator, data []time.Time, isNullable bo
 			if nullMask[i>>3]&(1<<uint(i%8)) != 0 {
 				builder.AppendNull()
 			} else {
-				builder.Append(arrow.Timestamp(v.UnixNano()))
+				builder.Append(arrow.Timestamp(number(v)))
 			}
 		}
 	} else {
 		for _, v := range data {
-			builder.Append(arrow.Timestamp(v.UnixNano()))
+			builder.Append(arrow.Timestamp(number(v)))
 		}
 	}
 	return builder.NewTimestampArray()

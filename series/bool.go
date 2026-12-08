@@ -2,11 +2,13 @@ package series
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
+	"github.com/caerbannogwhite/enchanter/utils"
 )
 
 // Bools represents a series of bools.
@@ -15,6 +17,7 @@ type Bools struct {
 	sorted     enchanter.SeriesSortOrder
 	data       []bool
 	nullMask   []uint8
+	tail       *utils.Tail // guards the room behind data and nullMask
 	partition  *SeriesBoolPartition
 	ctx        *enchanter.Context
 }
@@ -43,10 +46,12 @@ func (s Bools) Set(i int, v any) Series {
 		return Errors{"Bools.Set: cannot set values in a grouped series"}
 	}
 
+	null := false
 	switch v := v.(type) {
 	case nil:
 		s = s.MakeNullable().(Bools)
-		s.nullMask[i>>3] |= 1 << uint(i%8)
+		_ = s.data[i] // a wrong index panics, as it does for a value
+		null = true
 
 	case bool:
 		s.data[i] = v
@@ -56,7 +61,7 @@ func (s Bools) Set(i int, v any) Series {
 		if v.Valid {
 			s.data[i] = v.Value
 		} else {
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			null = true
 			s.data[i] = false
 		}
 
@@ -64,6 +69,7 @@ func (s Bools) Set(i int, v any) Series {
 		return Errors{fmt.Sprintf("Bools.Set: invalid type %T", v)}
 	}
 
+	markNull(s.nullMask, i, null)
 	s.sorted = enchanter.SORTED_NONE
 	return s
 }
@@ -72,7 +78,7 @@ func (s Bools) Set(i int, v any) Series {
 
 // Return the underlying data as a slice of bools.
 func (s Bools) Bools() []bool {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 // Return the underlying data as a slice of NullableBool.
@@ -113,7 +119,7 @@ func (s Bools) DataAsString() []string {
 func (s Bools) Cast(t meta.BaseType) Series {
 	switch t {
 	case meta.BoolType:
-		return s
+		return s.Copy()
 
 	case meta.IntType:
 		data := make([]int, len(s.data))
@@ -127,7 +133,7 @@ func (s Bools) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -144,7 +150,7 @@ func (s Bools) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -161,17 +167,23 @@ func (s Bools) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.StringType:
+		if s.ctx == nil && len(s.data) > 0 {
+			return Errors{"Bools.Cast: a text needs a series with a context"}
+		}
 		data := make([]*string, len(s.data))
 
-		naTextPtr := s.ctx.StringPool.Put(enchanter.NA_TEXT)
-		trueTextPtr := s.ctx.StringPool.Put(enchanter.BOOL_TRUE_TEXT)
-		falseTextPtr := s.ctx.StringPool.Put(enchanter.BOOL_FALSE_TEXT)
+		var naTextPtr, trueTextPtr, falseTextPtr *string
+		if s.ctx != nil {
+			naTextPtr = s.ctx.StringPool.Put(enchanter.NA_TEXT)
+			trueTextPtr = s.ctx.StringPool.Put(enchanter.BOOL_TRUE_TEXT)
+			falseTextPtr = s.ctx.StringPool.Put(enchanter.BOOL_FALSE_TEXT)
+		}
 
 		if s.isNullable {
 			for i, v := range s.data {
@@ -197,7 +209,7 @@ func (s Bools) Cast(t meta.BaseType) Series {
 			isNullable: s.isNullable,
 			sorted:     s.sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -205,6 +217,19 @@ func (s Bools) Cast(t meta.BaseType) Series {
 	default:
 		return Errors{fmt.Sprintf("Bools.Cast: invalid type %s", t.String())}
 	}
+}
+
+// selection returns the elements a filter keeps: the ones that are true and
+// not null. The value stored under a null means nothing.
+func (s Bools) selection() []bool {
+	if !s.HasNull() {
+		return s.data
+	}
+	keep := make([]bool, len(s.data))
+	for i, v := range s.data {
+		keep[i] = v && !s.IsNull(i)
+	}
+	return keep
 }
 
 ////////////////////////			GROUPING OPERATIONS
@@ -263,55 +288,13 @@ func (s Bools) Group() Series {
 }
 
 func (s Bools) GroupBy(partition SeriesPartition) Series {
-	// collect all keys
-	otherIndeces := partition.GetMap()
-	keys := make([]int64, len(otherIndeces))
-	i := 0
-	for k := range otherIndeces {
-		keys[i] = k
-		i++
+	if partition == nil {
+		return s
 	}
 
-	// Define the worker callback
-	worker := func(threadNum, start, end int, map_ map[int64][]int) {
-		var newHash int64
-		for _, h := range keys[start:end] { // keys is defined outside the function
-			for _, index := range otherIndeces[h] { // otherIndeces is defined outside the function
-				if s.data[index] {
-					newHash = (1 + enchanter.HASH_MAGIC_NUMBER) + (h << 13) + (h >> 4)
-				} else {
-					newHash = enchanter.HASH_MAGIC_NUMBER + (h << 13) + (h >> 4)
-				}
-				map_[newHash] = append(map_[newHash], index)
-			}
-		}
+	s.partition = &SeriesBoolPartition{
+		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) bool { return s.data[i] }),
 	}
-
-	// Define the worker callback for nulls
-	workerNulls := func(threadNum, start, end int, map_ map[int64][]int, nulls *[]int) {
-		var newHash int64
-		for _, h := range keys[start:end] { // keys is defined outside the function
-			for _, index := range otherIndeces[h] { // otherIndeces is defined outside the function
-				if s.IsNull(index) {
-					newHash = enchanter.HASH_MAGIC_NUMBER_NULL + (h << 13) + (h >> 4)
-				} else if s.data[index] {
-					newHash = (1 + enchanter.HASH_MAGIC_NUMBER) + (h << 13) + (h >> 4)
-				} else {
-					newHash = enchanter.HASH_MAGIC_NUMBER + (h << 13) + (h >> 4)
-				}
-				map_[newHash] = append(map_[newHash], index)
-			}
-		}
-	}
-
-	newPartition := SeriesBoolPartition{
-		partition: seriesGroupBy(
-			enchanter.THREADS_NUMBER, enchanter.MINIMUM_PARALLEL_SIZE_1, len(keys), s.HasNull(),
-			worker, workerNulls),
-	}
-
-	s.partition = &newPartition
-
 	return s
 }
 
@@ -360,18 +343,21 @@ func (s Bools) Swap(i, j int) {
 	s.data[i], s.data[j] = s.data[j], s.data[i]
 }
 
+// Sort returns a new series with the elements in ascending order, nulls last.
 func (s Bools) Sort() Series {
-	if s.sorted != enchanter.SORTED_ASC {
-		sort.Sort(s)
-		s.sorted = enchanter.SORTED_ASC
-	}
+	s = s.Copy().(Bools)
+	s.partition = nil
+	sort.Sort(s)
+	s.sorted = enchanter.SORTED_ASC
 	return s
 }
 
+// SortRev returns a new series with the elements in descending order, nulls
+// first.
 func (s Bools) SortRev() Series {
-	if s.sorted != enchanter.SORTED_DESC {
-		sort.Sort(sort.Reverse(s))
-		s.sorted = enchanter.SORTED_DESC
-	}
+	s = s.Copy().(Bools)
+	s.partition = nil
+	sort.Sort(sort.Reverse(s))
+	s.sorted = enchanter.SORTED_DESC
 	return s
 }

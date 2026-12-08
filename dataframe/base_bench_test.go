@@ -356,9 +356,9 @@ func Test_GroupBy_Q1_1e4(t *testing.T) {
 		t.Errorf("Expected 2 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 30027 {
-		t.Errorf("Expected 30027, got %f", check)
+		t.Errorf("Expected 30027, got %d", check)
 	}
 }
 
@@ -380,9 +380,9 @@ func Test_GroupBy_Q1_1e5(t *testing.T) {
 		t.Errorf("Expected 2 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 300292 {
-		t.Errorf("Expected 300292, got %f", check)
+		t.Errorf("Expected 300292, got %d", check)
 	}
 }
 
@@ -404,9 +404,9 @@ func Test_GroupBy_Q1_1e6(t *testing.T) {
 		t.Errorf("Expected 2 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 3000297 {
-		t.Errorf("Expected 3000297, got %f", check)
+		t.Errorf("Expected 3000297, got %d", check)
 	}
 }
 
@@ -428,9 +428,9 @@ func Test_GroupBy_Q1_1e7(t *testing.T) {
 		t.Errorf("Expected 2 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 29998789 {
-		t.Errorf("Expected 29998789, got %f", check)
+		t.Errorf("Expected 29998789, got %d", check)
 	}
 }
 
@@ -453,9 +453,9 @@ func Test_GroupBy_Q1_1e4_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 2 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 27044 {
-		t.Errorf("Expected 27044, got %f", check)
+		t.Errorf("Expected 27044, got %d", check)
 	}
 }
 
@@ -478,9 +478,9 @@ func Test_GroupBy_Q1_1e5_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 2 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 270421 {
-		t.Errorf("Expected 270421, got %f", check)
+		t.Errorf("Expected 270421, got %d", check)
 	}
 }
 
@@ -503,9 +503,9 @@ func Test_GroupBy_Q1_1e6_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 2 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 2700684 {
-		t.Errorf("Expected 2700684, got %f", check)
+		t.Errorf("Expected 2700684, got %d", check)
 	}
 }
 
@@ -528,9 +528,9 @@ func Test_GroupBy_Q1_1e7_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 2 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 26998588 {
-		t.Errorf("Expected 26998588, got %f", check)
+		t.Errorf("Expected 26998588, got %d", check)
 	}
 }
 
@@ -552,9 +552,9 @@ func Test_GroupBy_Q2_1e4(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 30027 {
-		t.Errorf("Expected 30027, got %f", check)
+		t.Errorf("Expected 30027, got %d", check)
 	}
 }
 
@@ -576,9 +576,9 @@ func Test_GroupBy_Q2_1e5(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 300292 {
-		t.Errorf("Expected 300292, got %f", check)
+		t.Errorf("Expected 300292, got %d", check)
 	}
 }
 
@@ -600,9 +600,9 @@ func Test_GroupBy_Q2_1e6(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 3000297 {
-		t.Errorf("Expected 3000297, got %f", check)
+		t.Errorf("Expected 3000297, got %d", check)
 	}
 }
 
@@ -624,9 +624,9 @@ func Test_GroupBy_Q2_1e7(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 29998789 {
-		t.Errorf("Expected 29998789, got %f", check)
+		t.Errorf("Expected 29998789, got %d", check)
 	}
 }
 
@@ -649,9 +649,9 @@ func Test_GroupBy_Q2_1e4_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 27044 {
-		t.Errorf("Expected 27044, got %f", check)
+		t.Errorf("Expected 27044, got %d", check)
 	}
 }
 
@@ -674,9 +674,9 @@ func Test_GroupBy_Q2_1e5_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 270421 {
-		t.Errorf("Expected 270421, got %f", check)
+		t.Errorf("Expected 270421, got %d", check)
 	}
 }
 
@@ -699,9 +699,9 @@ func Test_GroupBy_Q2_1e6_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 2700684 {
-		t.Errorf("Expected 2700684, got %f", check)
+		t.Errorf("Expected 2700684, got %d", check)
 	}
 }
 
@@ -724,9 +724,9 @@ func Test_GroupBy_Q2_1e7_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check != 26998588 {
-		t.Errorf("Expected 26998588, got %f", check)
+		t.Errorf("Expected 26998588, got %d", check)
 	}
 }
 
@@ -748,9 +748,9 @@ func Test_GroupBy_Q3_1e4(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check1 != 30027 {
-		t.Errorf("Expected 30027, got %f", check1)
+		t.Errorf("Expected 30027, got %d", check1)
 	}
 
 	check2 := df.Agg(Sum("mean(v3)")).Run().Col("sum(mean(v3))").Get(0).(float64)
@@ -777,9 +777,9 @@ func Test_GroupBy_Q3_1e5(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check1 != 300292 {
-		t.Errorf("Expected 300292, got %f", check1)
+		t.Errorf("Expected 300292, got %d", check1)
 	}
 
 	check2 := df.Agg(Sum("mean(v3)")).Run().Col("sum(mean(v3))").Get(0).(float64)
@@ -806,9 +806,9 @@ func Test_GroupBy_Q3_1e6(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check1 != 3000297 {
-		t.Errorf("Expected 3000297, got %f", check1)
+		t.Errorf("Expected 3000297, got %d", check1)
 	}
 
 	check2 := df.Agg(Sum("mean(v3)")).Run().Col("sum(mean(v3))").Get(0).(float64)
@@ -835,9 +835,9 @@ func Test_GroupBy_Q3_1e7(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check1 != 29998789 {
-		t.Errorf("Expected 29998789, got %f", check1)
+		t.Errorf("Expected 29998789, got %d", check1)
 	}
 
 	check2 := df.Agg(Sum("mean(v3)")).Run().Col("sum(mean(v3))").Get(0).(float64)
@@ -865,9 +865,9 @@ func Test_GroupBy_Q3_1e4_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check1 != 27044 {
-		t.Errorf("Expected 27044, got %f", check1)
+		t.Errorf("Expected 27044, got %d", check1)
 	}
 
 	check2 := df.Agg(Sum("mean(v3)")).Run().Col("sum(mean(v3))").Get(0).(float64)
@@ -895,9 +895,9 @@ func Test_GroupBy_Q3_1e5_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check1 != 270421 {
-		t.Errorf("Expected 270421, got %f", check1)
+		t.Errorf("Expected 270421, got %d", check1)
 	}
 
 	check2 := df.Agg(Sum("mean(v3)")).Run().Col("sum(mean(v3))").Get(0).(float64)
@@ -925,9 +925,9 @@ func Test_GroupBy_Q3_1e6_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check1 != 2700684 {
-		t.Errorf("Expected 2700684, got %f", check1)
+		t.Errorf("Expected 2700684, got %d", check1)
 	}
 
 	check2 := df.Agg(Sum("mean(v3)")).Run().Col("sum(mean(v3))").Get(0).(float64)
@@ -955,9 +955,9 @@ func Test_GroupBy_Q3_1e7_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 3 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
 	if check1 != 26998588 {
-		t.Errorf("Expected 26998588, got %f", check1)
+		t.Errorf("Expected 26998588, got %d", check1)
 	}
 
 	check2 := df.Agg(Sum("mean(v3)")).Run().Col("sum(mean(v3))").Get(0).(float64)
@@ -1260,14 +1260,14 @@ func Test_GroupBy_Q5_1e4(t *testing.T) {
 		t.Errorf("Expected 4 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
-	if !equalFloats(check1, 30027, 10e-6) {
-		t.Errorf("Expected 30027, got %f", check1)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
+	if check1 != 30027 {
+		t.Errorf("Expected 30027, got %d", check1)
 	}
 
-	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(float64)
-	if !equalFloats(check2, 80396, 10e-6) {
-		t.Errorf("Expected 80396, got %f", check2)
+	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(int64)
+	if check2 != 80396 {
+		t.Errorf("Expected 80396, got %d", check2)
 	}
 
 	check3 := df.Agg(Sum("sum(v3)")).Run().Col("sum(sum(v3))").Get(0).(float64)
@@ -1294,14 +1294,14 @@ func Test_GroupBy_Q5_1e5(t *testing.T) {
 		t.Errorf("Expected 4 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
-	if !equalFloats(check1, 300292, 10e-6) {
-		t.Errorf("Expected 300292, got %f", check1)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
+	if check1 != 300292 {
+		t.Errorf("Expected 300292, got %d", check1)
 	}
 
-	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(float64)
-	if !equalFloats(check2, 800809, 10e-6) {
-		t.Errorf("Expected 800809, got %f", check2)
+	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(int64)
+	if check2 != 800809 {
+		t.Errorf("Expected 800809, got %d", check2)
 	}
 
 	check3 := df.Agg(Sum("sum(v3)")).Run().Col("sum(sum(v3))").Get(0).(float64)
@@ -1328,14 +1328,14 @@ func Test_GroupBy_Q5_1e6(t *testing.T) {
 		t.Errorf("Expected 4 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
-	if !equalFloats(check1, 3000297, 10e-6) {
-		t.Errorf("Expected 3000297, got %f", check1)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
+	if check1 != 3000297 {
+		t.Errorf("Expected 3000297, got %d", check1)
 	}
 
-	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(float64)
-	if !equalFloats(check2, 7998131, 10e-6) {
-		t.Errorf("Expected 7998131, got %f", check2)
+	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(int64)
+	if check2 != 7998131 {
+		t.Errorf("Expected 7998131, got %d", check2)
 	}
 
 	check3 := df.Agg(Sum("sum(v3)")).Run().Col("sum(sum(v3))").Get(0).(float64)
@@ -1362,14 +1362,14 @@ func Test_GroupBy_Q5_1e7(t *testing.T) {
 		t.Errorf("Expected 4 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
-	if !equalFloats(check1, 29998789, 10e-6) {
-		t.Errorf("Expected 29998789, got %f", check1)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
+	if check1 != 29998789 {
+		t.Errorf("Expected 29998789, got %d", check1)
 	}
 
-	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(float64)
-	if !equalFloats(check2, 79989360, 10e-6) {
-		t.Errorf("Expected 79989360, got %f", check2)
+	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(int64)
+	if check2 != 79989360 {
+		t.Errorf("Expected 79989360, got %d", check2)
 	}
 
 	check3 := df.Agg(Sum("sum(v3)")).Run().Col("sum(sum(v3))").Get(0).(float64)
@@ -1397,14 +1397,14 @@ func Test_GroupBy_Q5_1e4_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 4 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
-	if !equalFloats(check1, 27044, 10e-6) {
-		t.Errorf("Expected 27044, got %f", check1)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
+	if check1 != 27044 {
+		t.Errorf("Expected 27044, got %d", check1)
 	}
 
-	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(float64)
-	if !equalFloats(check2, 72373, 10e-6) {
-		t.Errorf("Expected 72373, got %f", check2)
+	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(int64)
+	if check2 != 72373 {
+		t.Errorf("Expected 72373, got %d", check2)
 	}
 
 	check3 := df.Agg(Sum("sum(v3)")).Run().Col("sum(sum(v3))").Get(0).(float64)
@@ -1432,14 +1432,14 @@ func Test_GroupBy_Q5_1e5_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 4 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
-	if !equalFloats(check1, 270421, 10e-6) {
-		t.Errorf("Expected 270421, got %f", check1)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
+	if check1 != 270421 {
+		t.Errorf("Expected 270421, got %d", check1)
 	}
 
-	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(float64)
-	if !equalFloats(check2, 720829, 10e-6) {
-		t.Errorf("Expected 720829, got %f", check2)
+	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(int64)
+	if check2 != 720829 {
+		t.Errorf("Expected 720829, got %d", check2)
 	}
 
 	check3 := df.Agg(Sum("sum(v3)")).Run().Col("sum(sum(v3))").Get(0).(float64)
@@ -1467,14 +1467,14 @@ func Test_GroupBy_Q5_1e6_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 4 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
-	if !equalFloats(check1, 2700684, 10e-6) {
-		t.Errorf("Expected 2700684, got %f", check1)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
+	if check1 != 2700684 {
+		t.Errorf("Expected 2700684, got %d", check1)
 	}
 
-	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(float64)
-	if !equalFloats(check2, 7198551, 10e-6) {
-		t.Errorf("Expected 7198551, got %f", check2)
+	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(int64)
+	if check2 != 7198551 {
+		t.Errorf("Expected 7198551, got %d", check2)
 	}
 
 	check3 := df.Agg(Sum("sum(v3)")).Run().Col("sum(sum(v3))").Get(0).(float64)
@@ -1502,14 +1502,14 @@ func Test_GroupBy_Q5_1e7_10PercNAs(t *testing.T) {
 		t.Errorf("Expected 4 columns, got %d", df.NCols())
 	}
 
-	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(float64)
-	if !equalFloats(check1, 26998588, 10e-6) {
-		t.Errorf("Expected 26998588, got %f", check1)
+	check1 := df.Agg(Sum("sum(v1)")).Run().Col("sum(sum(v1))").Get(0).(int64)
+	if check1 != 26998588 {
+		t.Errorf("Expected 26998588, got %d", check1)
 	}
 
-	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(float64)
-	if !equalFloats(check2, 71993788, 10e-6) {
-		t.Errorf("Expected 71993788, got %f", check2)
+	check2 := df.Agg(Sum("sum(v2)")).Run().Col("sum(sum(v2))").Get(0).(int64)
+	if check2 != 71993788 {
+		t.Errorf("Expected 71993788, got %d", check2)
 	}
 
 	check3 := df.Agg(Sum("sum(v3)")).Run().Col("sum(sum(v3))").Get(0).(float64)

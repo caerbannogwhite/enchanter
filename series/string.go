@@ -3,6 +3,7 @@ package series
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ type Strings struct {
 	sorted     enchanter.SeriesSortOrder
 	data       []*string
 	nullMask   []uint8
+	tail       *utils.Tail // guards the room behind data and nullMask
 	partition  *SeriesStringPartition
 	ctx        *enchanter.Context
 }
@@ -34,6 +36,9 @@ func (s Strings) ArrowArray() arrow.Array {
 
 // Get the element at index i as a string.
 func (s Strings) GetAsString(i int) string {
+	if s.IsNull(i) {
+		return enchanter.NA_TEXT
+	}
 	return *s.data[i]
 }
 
@@ -43,28 +48,29 @@ func (s Strings) Set(i int, v any) Series {
 		return Errors{"Strings.Set: cannot set values on a grouped Series"}
 	}
 
+	text, null := enchanter.NA_TEXT, false
 	switch v := v.(type) {
 	case nil:
-		s = s.MakeNullable().(Strings)
-		s.data[i] = s.ctx.StringPool.Put(enchanter.NA_TEXT)
-		s.nullMask[i>>3] |= 1 << uint(i%8)
+		s, null = s.MakeNullable().(Strings), true
 
 	case string:
-		s.data[i] = s.ctx.StringPool.Put(v)
+		text = v
 
 	case enchanter.NullableString:
-		s = s.MakeNullable().(Strings)
+		s, null = s.MakeNullable().(Strings), !v.Valid
 		if v.Valid {
-			s.data[i] = s.ctx.StringPool.Put(v.Value)
-		} else {
-			s.data[i] = s.ctx.StringPool.Put(enchanter.NA_TEXT)
-			s.nullMask[i>>3] |= 1 << uint(i%8)
+			text = v.Value
 		}
 
 	default:
 		return Errors{fmt.Sprintf("Strings.Set: invalid type %T", v)}
 	}
+	if s.ctx == nil {
+		return Errors{"Strings.Set: a text needs a series with a context"}
+	}
 
+	s.data[i] = s.ctx.StringPool.Put(text)
+	markNull(s.nullMask, i, null)
 	s.sorted = enchanter.SORTED_NONE
 	return s
 }
@@ -73,10 +79,10 @@ func (s Strings) Set(i int, v any) Series {
 
 // Return the underlying data as a slice of string.
 // Interned returns the backing slice of interned string pointers as a
-// view. Null elements hold the interned NA text. Callers must not
+// view. The text of a null element has no meaning. Callers must not
 // modify it.
 func (s Strings) Interned() []*string {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 func (s Strings) Strings() []string {
@@ -125,10 +131,12 @@ func (s Strings) DataAsString() []string {
 	return data
 }
 
-func atoBool(s string) (bool, error) {
-	trueRegex := regexp.MustCompile(`^[Tt]([Rr][Uu][Ee])?$`)
-	falseRegex := regexp.MustCompile(`^[Ff]([Aa][Ll][Ss][Ee])?$`)
+var (
+	trueRegex  = regexp.MustCompile(`^[Tt]([Rr][Uu][Ee])?$`)
+	falseRegex = regexp.MustCompile(`^[Ff]([Aa][Ll][Ss][Ee])?$`)
+)
 
+func atoBool(s string) (bool, error) {
 	if trueRegex.MatchString(s) {
 		return true, nil
 	} else if falseRegex.MatchString(s) {
@@ -291,7 +299,7 @@ func (s Strings) Cast(t meta.BaseType) Series {
 		}
 
 	case meta.StringType:
-		return s
+		return s.Copy()
 
 	case meta.TimeType:
 		return Errors{"Strings.Cast: cannot cast to Time, use Strings.ParseTime(layout) instead"}
@@ -351,24 +359,27 @@ func (gp *SeriesStringPartition) GetMap() map[int64][]int {
 
 func (s Strings) Group() Series {
 
+	// Equal texts have the same address in the string pool.
+	address := func(i int) int64 {
+		return int64(uintptr(unsafe.Pointer(s.data[i])))
+	}
+
 	// Define the worker callback
 	worker := func(threadNum, start, end int, map_ map[int64][]int) {
-		var ptr unsafe.Pointer
 		for i := start; i < end; i++ {
-			ptr = unsafe.Pointer(s.data[i])
-			map_[(*(*int64)(unsafe.Pointer(&ptr)))] = append(map_[(*(*int64)(unsafe.Pointer(&ptr)))], i)
+			key := address(i)
+			map_[key] = append(map_[key], i)
 		}
 	}
 
 	// Define the worker callback for nulls
 	workerNulls := func(threadNum, start, end int, map_ map[int64][]int, nulls *[]int) {
-		var ptr unsafe.Pointer
 		for i := start; i < end; i++ {
 			if s.IsNull(i) {
 				(*nulls) = append((*nulls), i)
 			} else {
-				ptr = unsafe.Pointer(s.data[i])
-				map_[(*(*int64)(unsafe.Pointer(&ptr)))] = append(map_[(*(*int64)(unsafe.Pointer(&ptr)))], i)
+				key := address(i)
+				map_[key] = append(map_[key], i)
 			}
 		}
 	}
@@ -386,54 +397,14 @@ func (s Strings) Group() Series {
 }
 
 func (s Strings) GroupBy(partition SeriesPartition) Series {
-	// collect all keys
-	otherIndeces := partition.GetMap()
-	keys := make([]int64, len(otherIndeces))
-	i := 0
-	for k := range otherIndeces {
-		keys[i] = k
-		i++
+	if partition == nil {
+		return s
 	}
 
-	// Define the worker callback
-	worker := func(threadNum, start, end int, map_ map[int64][]int) {
-		var newHash int64
-		var ptr unsafe.Pointer
-		for _, h := range keys[start:end] { // keys is defined outside the function
-			for _, index := range otherIndeces[h] { // otherIndeces is defined outside the function
-				ptr = unsafe.Pointer(s.data[index])
-				newHash = *(*int64)(unsafe.Pointer(&ptr)) + enchanter.HASH_MAGIC_NUMBER + (h << 13) + (h >> 4)
-				map_[newHash] = append(map_[newHash], index)
-			}
-		}
+	s.partition = &SeriesStringPartition{
+		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) *string { return s.data[i] }),
+		ctx:       s.ctx,
 	}
-
-	// Define the worker callback for nulls
-	workerNulls := func(threadNum, start, end int, map_ map[int64][]int, nulls *[]int) {
-		var newHash int64
-		var ptr unsafe.Pointer
-		for _, h := range keys[start:end] { // keys is defined outside the function
-			for _, index := range otherIndeces[h] { // otherIndeces is defined outside the function
-				if s.IsNull(index) {
-					newHash = enchanter.HASH_MAGIC_NUMBER_NULL + (h << 13) + (h >> 4)
-				} else {
-					ptr = unsafe.Pointer(s.data[index])
-					newHash = *(*int64)(unsafe.Pointer(&ptr)) + enchanter.HASH_MAGIC_NUMBER + (h << 13) + (h >> 4)
-				}
-				map_[newHash] = append(map_[newHash], index)
-			}
-		}
-	}
-
-	newPartition := SeriesStringPartition{
-		partition: seriesGroupBy(
-			enchanter.THREADS_NUMBER, enchanter.MINIMUM_PARALLEL_SIZE_1, len(keys), s.HasNull(),
-			worker, workerNulls),
-		ctx: s.ctx,
-	}
-
-	s.partition = &newPartition
-
 	return s
 }
 
@@ -483,80 +454,79 @@ func (s Strings) Swap(i, j int) {
 	s.data[i], s.data[j] = s.data[j], s.data[i]
 }
 
+// Sort returns a new series with the elements in ascending order, nulls last.
 func (s Strings) Sort() Series {
-	if s.sorted != enchanter.SORTED_ASC {
-		sort.Sort(s)
-		s.sorted = enchanter.SORTED_ASC
-	}
+	s = s.Copy().(Strings)
+	s.partition = nil
+	sort.Sort(s)
+	s.sorted = enchanter.SORTED_ASC
 	return s
 }
 
+// SortRev returns a new series with the elements in descending order, nulls
+// first.
 func (s Strings) SortRev() Series {
-	if s.sorted != enchanter.SORTED_DESC {
-		sort.Sort(sort.Reverse(s))
-		s.sorted = enchanter.SORTED_DESC
-	}
+	s = s.Copy().(Strings)
+	s.partition = nil
+	sort.Sort(sort.Reverse(s))
+	s.sorted = enchanter.SORTED_DESC
 	return s
 }
 
 ////////////////////////			STRING OPERATIONS
 
+// mapStrings returns a new series with f applied to the elements that are not
+// null. A null element keeps the NA text it holds.
+func (s Strings) mapStrings(f func(string) string) Series {
+	data := make([]*string, len(s.data))
+	for i, v := range s.data {
+		if s.IsNull(i) {
+			data[i] = v
+		} else {
+			data[i] = s.ctx.StringPool.Put(f(*v))
+		}
+	}
+	return Strings{isNullable: s.isNullable, nullMask: copyMask(s.nullMask), data: data, ctx: s.ctx}
+}
+
+// ToUpper returns a new series with the elements in upper case.
 func (s Strings) ToUpper() Series {
 	if s.partition != nil {
 		return Errors{"Strings.ToUpper() not supported on grouped Series"}
 	}
-
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = s.ctx.StringPool.Put(strings.ToUpper(*s.data[i]))
-	}
-
-	return s
+	return s.mapStrings(strings.ToUpper)
 }
 
+// ToLower returns a new series with the elements in lower case.
 func (s Strings) ToLower() Series {
 	if s.partition != nil {
 		return Errors{"Strings.ToLower() not supported on grouped Series"}
 	}
-
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = s.ctx.StringPool.Put(strings.ToLower(*s.data[i]))
-	}
-
-	return s
+	return s.mapStrings(strings.ToLower)
 }
 
+// TrimSpace returns a new series without the white space around the elements.
 func (s Strings) TrimSpace() Series {
 	if s.partition != nil {
 		return Errors{"Strings.TrimSpace() not supported on grouped Series"}
 	}
-
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = s.ctx.StringPool.Put(strings.TrimSpace(*s.data[i]))
-	}
-
-	return s
+	return s.mapStrings(strings.TrimSpace)
 }
 
+// Trim returns a new series without the characters of cutset around the
+// elements.
 func (s Strings) Trim(cutset string) Series {
 	if s.partition != nil {
 		return Errors{"Strings.Trim() not supported on grouped Series"}
 	}
-
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = s.ctx.StringPool.Put(strings.Trim(*s.data[i], cutset))
-	}
-
-	return s
+	return s.mapStrings(func(v string) string { return strings.Trim(v, cutset) })
 }
 
+// Replace returns a new series with the first n occurrences of old in each
+// element replaced by new, or all of them when n is negative.
 func (s Strings) Replace(old, new string, n int) Series {
 	if s.partition != nil {
 		return Errors{"Strings.Replace() not supported on grouped Series"}
 	}
-
-	for i := 0; i < len(s.data); i++ {
-		s.data[i] = s.ctx.StringPool.Put(strings.Replace(*s.data[i], old, new, n))
-	}
-
-	return s
+	return s.mapStrings(func(v string) string { return strings.Replace(v, old, new, n) })
 }

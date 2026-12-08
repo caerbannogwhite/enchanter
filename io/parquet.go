@@ -116,6 +116,12 @@ func multiChunkToSeries(chunks []arrow.Array, ctx *enchanter.Context) series.Ser
 
 ////////////////////////			PARQUET WRITER
 
+// ParquetWriter writes a Parquet file. A column of Ints is written as int64 and comes back
+// as Int64s. Times are written in UTC, in nanoseconds. When a time of the column is before
+// 1677 or after 2262, the unit is the microsecond.
+//
+// Write returns an error for data that the file cannot hold: durations, text that is not
+// valid UTF-8, and years after 294246.
 type ParquetWriter struct {
 	iod   *IoData
 	path  string
@@ -139,55 +145,32 @@ func (w *ParquetWriter) SetPath(path string) *ParquetWriter {
 	return w
 }
 
+// Write writes the data. It checks the data first, so a file is not replaced when
+// the format cannot hold the data. Parquet has no durations, and its text is
+// always UTF-8.
 func (w *ParquetWriter) Write() error {
 	if w.iod == nil {
 		return fmt.Errorf("ParquetWriter.Write: no data")
 	}
 
-	// Build Arrow schema and columns
-	fields := make([]arrow.Field, len(w.iod.Series))
-	cols := make([]arrow.Array, len(w.iod.Series))
-	var nrows int64 = 0
-	if len(w.iod.Series) > 0 {
-		nrows = int64(w.iod.Series[0].Len())
+	if w.iod.Error != nil {
+		return w.iod.Error
 	}
 
-	for i, s := range w.iod.Series {
-		name := ""
-		if i < len(w.iod.SeriesMeta) {
-			name = w.iod.SeriesMeta[i].Name
-		}
-
-		arr := s.ArrowArray()
-		if arr == nil {
-			return fmt.Errorf("ParquetWriter.Write: column %d (%q) returned nil Arrow array", i, name)
-		}
-
-		fields[i] = arrow.Field{
-			Name:     name,
-			Type:     arr.DataType(),
-			Nullable: s.IsNullable(),
-		}
-		cols[i] = arr
-	}
-
-	schema := arrow.NewSchema(fields, nil)
-	rec := makeRecord(schema, cols, nrows)
-	defer rec.Release()
-	// makeRecord retains the columns; drop our references so rec.Release()
-	// frees everything.
-	for _, c := range cols {
-		c.Release()
-	}
-
-	// Write to file
-	f, err := os.Create(w.path)
+	rec, err := w.iod.arrowRecord()
 	if err != nil {
 		return fmt.Errorf("ParquetWriter.Write: %w", err)
 	}
-	defer f.Close()
+	defer rec.Release()
 
-	return writeRecordAsParquet(rec, f)
+	for _, field := range rec.Schema().Fields() {
+		schema := arrow.NewSchema([]arrow.Field{field}, nil)
+		if _, err := pqarrow.ToParquet(schema, parquet.NewWriterProperties(), pqarrow.DefaultWriterProps()); err != nil {
+			return fmt.Errorf("ParquetWriter.Write: column '%s': %w", field.Name, err)
+		}
+	}
+
+	return writeOutput("ParquetWriter.Write", w.path, nil, func(out io.Writer) error { return writeRecordAsParquet(rec, out) })
 }
 
 func writeRecordAsParquet(rec arrow.RecordBatch, w io.Writer) error {

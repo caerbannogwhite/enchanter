@@ -2,8 +2,6 @@ package dataframe
 
 import (
 	"fmt"
-
-	"github.com/caerbannogwhite/enchanter/series"
 )
 
 type aggregatorBuilder struct {
@@ -119,18 +117,29 @@ func Count() aggregator {
 	return aggregator{DEFAULT_COUNT_NAME, DEFAULT_COUNT_NAME, AGGREGATE_COUNT, 0, 0, Linear, false, false}
 }
 
+// Sum adds up the values of a column. The sums of an Int64 or Int column have the type of
+// the column, and it is an error when one does not fit. The sums of a Float64, Bool or
+// Duration column are Float64. Other columns are an error.
 func Sum(name string, opts ...AggOption) aggregator {
 	return mkAgg(name, fmt.Sprintf("sum(%s)", name), AGGREGATE_SUM, 0, opts)
 }
+
 func Mean(name string, opts ...AggOption) aggregator {
 	return mkAgg(name, fmt.Sprintf("mean(%s)", name), AGGREGATE_MEAN, 0, opts)
 }
+
+// Min finds the smallest value of a column. It has the type of the column for Int64 and
+// Int, and it is Float64 for Float64, Bool and Duration. Other columns are an error.
 func Min(name string, opts ...AggOption) aggregator {
 	return mkAgg(name, fmt.Sprintf("min(%s)", name), AGGREGATE_MIN, 0, opts)
 }
+
+// Max finds the largest value of a column. It has the type of the column for Int64 and
+// Int, and it is Float64 for Float64, Bool and Duration. Other columns are an error.
 func Max(name string, opts ...AggOption) aggregator {
 	return mkAgg(name, fmt.Sprintf("max(%s)", name), AGGREGATE_MAX, 0, opts)
 }
+
 func Std(name string, opts ...AggOption) aggregator {
 	return mkAgg(name, fmt.Sprintf("std(%s)", name), AGGREGATE_STD, 0, opts)
 }
@@ -153,9 +162,8 @@ func All(name string, opts ...AggOption) aggregator {
 ////////////////////////			SORT
 
 type SortParam struct {
-	asc     bool
-	name    string
-	_series series.Series
+	asc  bool
+	name string
 }
 
 func Asc(name string) SortParam {

@@ -14,6 +14,9 @@ func (s Times) And(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -30,6 +33,9 @@ func (s Times) Or(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -48,6 +54,9 @@ func (s Times) Mul(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -64,6 +73,9 @@ func (s Times) Div(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -82,6 +94,9 @@ func (s Times) Mod(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -99,6 +114,9 @@ func (s Times) Exp(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -115,6 +133,9 @@ func (s Times) Add(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -161,7 +182,7 @@ func (s Times) Add(other any) Series {
 			result := make([]time.Time, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
 			result[0] = s.data[0].AddDate(o.data[0].Year(), int(o.data[0].Month()), o.data[0].Day())
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -169,7 +190,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[0].AddDate(o.data[i].Year(), int(o.data[i].Month()), o.data[i].Day())
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -177,7 +198,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].AddDate(o.data[0].Year(), int(o.data[0].Month()), o.data[0].Day())
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -185,7 +206,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].AddDate(o.data[i].Year(), int(o.data[i].Month()), o.data[i].Day())
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:
@@ -195,7 +216,7 @@ func (s Times) Add(other any) Series {
 			result := make([]time.Time, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
 			result[0] = s.data[0].Add(o.data[0])
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -203,7 +224,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[0].Add(o.data[i])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -211,7 +232,7 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].Add(o.data[0])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -219,23 +240,23 @@ func (s Times) Add(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].Add(o.data[i])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case NAs:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -250,6 +271,9 @@ func (s Times) Sub(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -296,7 +320,7 @@ func (s Times) Sub(other any) Series {
 			result := make([]time.Time, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
 			result[0] = s.data[0].Add(-o.data[0])
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -304,7 +328,7 @@ func (s Times) Sub(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[0].Add(-o.data[i])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -312,7 +336,7 @@ func (s Times) Sub(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].Add(-o.data[0])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -320,23 +344,23 @@ func (s Times) Sub(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i].Add(-o.data[i])
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot subtract %s and %s", s.Type().String(), o.Type().String())}
 	case NAs:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot subtract %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -351,6 +375,9 @@ func (s Times) Eq(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -394,16 +421,16 @@ func (s Times) Eq(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for equality %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -418,6 +445,9 @@ func (s Times) Ne(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -461,16 +491,16 @@ func (s Times) Ne(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for inequality %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -485,6 +515,9 @@ func (s Times) Gt(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -528,16 +561,16 @@ func (s Times) Gt(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -553,6 +586,9 @@ func (s Times) Ge(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -563,14 +599,14 @@ func (s Times) Ge(other any) Series {
 			resultSize := o.Len()
 			result := make([]bool, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, true, resultSize)
-			result[0] = s.data[0].Compare(o.data[0]) >= 1
+			result[0] = s.data[0].Compare(o.data[0]) >= 0
 			return Bools{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]bool, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, true, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = s.data[0].Compare(o.data[i]) >= 1
+				result[i] = s.data[0].Compare(o.data[i]) >= 0
 			}
 			return Bools{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case o.Len() == 1:
@@ -578,7 +614,7 @@ func (s Times) Ge(other any) Series {
 			result := make([]bool, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, true, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = s.data[i].Compare(o.data[0]) >= 1
+				result[i] = s.data[i].Compare(o.data[0]) >= 0
 			}
 			return Bools{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		case s.Len() == o.Len():
@@ -586,7 +622,7 @@ func (s Times) Ge(other any) Series {
 			result := make([]bool, resultSize)
 			resultNullMask, resultIsNullable := binaryNullMask(s.isNullable, s.nullMask, false, o.isNullable, o.nullMask, false, resultSize)
 			for i := 0; i < resultSize; i++ {
-				result[i] = s.data[i].Compare(o.data[i]) >= 1
+				result[i] = s.data[i].Compare(o.data[i]) >= 0
 			}
 			return Bools{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
 		}
@@ -595,16 +631,16 @@ func (s Times) Ge(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -619,6 +655,9 @@ func (s Times) Lt(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -662,16 +701,16 @@ func (s Times) Lt(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -686,6 +725,9 @@ func (s Times) Le(other any) Series {
 		otherSeries = other.(Series)
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
+	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
 	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
@@ -729,16 +771,16 @@ func (s Times) Le(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -760,6 +802,9 @@ func (s Times) Coalesce(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -775,7 +820,7 @@ func (s Times) Coalesce(other any) Series {
 			} else {
 				result[0] = s.data[0]
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -787,7 +832,7 @@ func (s Times) Coalesce(other any) Series {
 					result[i] = s.data[0]
 				}
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -799,7 +844,7 @@ func (s Times) Coalesce(other any) Series {
 					result[i] = s.data[i]
 				}
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -811,7 +856,7 @@ func (s Times) Coalesce(other any) Series {
 					result[i] = s.data[i]
 				}
 			}
-			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: resultIsNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot coalesce %s and %s", s.Type().String(), o.Type().String())}
 	case NAs:
@@ -821,7 +866,7 @@ func (s Times) Coalesce(other any) Series {
 			result := make([]time.Time, resultSize)
 			resultNullMask := naOperandNullMask(s.isNullable, s.nullMask, true, resultSize)
 			result[0] = s.data[0]
-			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == 1:
 			resultSize := o.Len()
 			result := make([]time.Time, resultSize)
@@ -829,7 +874,7 @@ func (s Times) Coalesce(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[0]
 			}
-			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case o.Len() == 1:
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -837,7 +882,7 @@ func (s Times) Coalesce(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i]
 			}
-			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
 			result := make([]time.Time, resultSize)
@@ -845,7 +890,7 @@ func (s Times) Coalesce(other any) Series {
 			for i := 0; i < resultSize; i++ {
 				result[i] = s.data[i]
 			}
-			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx}
+			return Times{isNullable: s.isNullable, nullMask: resultNullMask, data: result, ctx: s.ctx, timeFormat: s.timeFormat}
 		}
 		return Errors{fmt.Sprintf("Cannot coalesce %s and %s", s.Type().String(), o.Type().String())}
 	default:

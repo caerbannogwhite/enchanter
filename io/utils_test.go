@@ -1,6 +1,7 @@
 package io
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math"
 	"testing"
@@ -57,32 +58,44 @@ func Test_IoXpt_Nan(t *testing.T) {
 	}
 }
 
+// SAS can label a missing value with a letter or an underscore. It is read as a NaN
+// that has the label, so it is written with the same label again.
 func Test_IoXpt_SpecialMissingValues(t *testing.T) {
+	for _, order := range []binary.ByteOrder{binary.BigEndian, binary.LittleEndian} {
+		for _, label := range []byte(".ABCDEFGHIJKLMNOPQRSTUVWXYZ_") {
+			file := make(SasFloat, 8)
+			order.PutUint64(file, uint64(label)<<56)
 
-	// From A to Z
-	for i := byte('A'); i <= byte('Z'); i++ {
-		v := math.Float64frombits(binary.BigEndian.Uint64([]byte{i, 0, 0, 0, 0, 0, 0, 0}))
-		res, err := Roundtrip(v)
-		if err != nil {
-			t.Error(err.Error())
-			t.FailNow()
-		}
+			v, err := file.ToIeee(order)
+			if err != nil || !math.IsNaN(v) || IsIbmSpecialMissingValue(v) != (label != '.') {
+				t.Errorf("%v, label %c: got %v, has a label %v, error %v", order, label, v, IsIbmSpecialMissingValue(v), err)
+			}
 
-		if v != res || !IsIbmSpecialMissingValue(v) || !IsIbmSpecialMissingValue(res) {
-			t.FailNow()
+			back := SasFloat{}
+			if err := back.FromIeee(v, order); err != nil || !bytes.Equal(back, file) {
+				t.Errorf("%v, label %c: expected the bytes %v, got %v, error %v", order, label, file, back, err)
+			}
 		}
 	}
 
-	// Underscore
-	v := math.Float64frombits(binary.BigEndian.Uint64([]byte{byte('_'), 0, 0, 0, 0, 0, 0, 0}))
-	res, err := Roundtrip(v)
-	if err != nil {
-		t.Error(err.Error())
-		t.FailNow()
+	for _, v := range []float64{math.NaN(), -math.NaN(), 0, 1, 131072, math.Inf(1)} {
+		if IsIbmSpecialMissingValue(v) {
+			t.Errorf("%v has no label", v)
+		}
 	}
+}
 
-	if v != res || !IsIbmSpecialMissingValue(v) || !IsIbmSpecialMissingValue(res) {
-		t.FailNow()
+// Every number that the format can hold is written as this number. The numbers 131072,
+// 8589934592 and others had the bits of a missing value with a label, and were written
+// as one.
+func Test_IoXpt_PowersOfTwo(t *testing.T) {
+	for exponent := -260; exponent <= 248; exponent++ {
+		for _, sign := range []float64{1, -1, 1.5} {
+			v := math.Ldexp(sign, exponent)
+			if got, err := Roundtrip(v); err != nil || got != v {
+				t.Errorf("%v (2 to the power of %d): got %v, error %v", v, exponent, got, err)
+			}
+		}
 	}
 }
 

@@ -389,10 +389,10 @@ func Test_DataFrame_GroupBy_Sum(t *testing.T) {
 
 	for i := 0; i < res.NRows(); i++ {
 		dept := res.Col("department").Get(i).(string)
-		age := res.Col("sum(age)").Get(i).(float64)
+		age := float64(res.Col("sum(age)").Get(i).(int64))
 		weight := res.Col("sum(weight)").Get(i).(float64)
 		junior := res.Col("sum(junior)").Get(i).(float64)
-		salary := res.Col("sum(salary band)").Get(i).(float64)
+		salary := float64(res.Col("sum(salary band)").Get(i).(int64))
 
 		if age != exp[dept][0] {
 			t.Errorf("Expected 'age' %f, got %f", exp[dept][0], age)
@@ -445,10 +445,10 @@ func Test_DataFrame_GroupBy_Min(t *testing.T) {
 
 	for i := 0; i < res.NRows(); i++ {
 		dept := res.Col("department").Get(i).(string)
-		age := res.Col("min(age)").Get(i).(float64)
+		age := float64(res.Col("min(age)").Get(i).(int64))
 		weight := res.Col("min(weight)").Get(i).(float64)
 		junior := res.Col("min(junior)").Get(i).(float64)
-		salary := res.Col("min(salary band)").Get(i).(float64)
+		salary := float64(res.Col("min(salary band)").Get(i).(int64))
 
 		if age != exp[dept][0] {
 			t.Errorf("Expected 'age' %f, got %f", exp[dept][0], age)
@@ -501,10 +501,10 @@ func Test_DataFrame_GroupBy_Max(t *testing.T) {
 
 	for i := 0; i < res.NRows(); i++ {
 		dept := res.Col("department").Get(i).(string)
-		age := res.Col("max(age)").Get(i).(float64)
+		age := float64(res.Col("max(age)").Get(i).(int64))
 		weight := res.Col("max(weight)").Get(i).(float64)
 		junior := res.Col("max(junior)").Get(i).(float64)
-		salary := res.Col("max(salary band)").Get(i).(float64)
+		salary := float64(res.Col("max(salary band)").Get(i).(int64))
 
 		if age != exp[dept][0] {
 			t.Errorf("Expected 'age' %f, got %f", exp[dept][0], age)

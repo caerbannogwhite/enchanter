@@ -222,17 +222,17 @@ Charlie,33,60.0,t,Business,2
 		dept := result.Col("department").Get(i).(string)
 		if dept == "IT" {
 			count := result.Col("n").Get(i).(int64)
-			minAge := result.Col("min(age)").Get(i).(float64)
-			maxAge := result.Col("max(age)").Get(i).(float64)
+			minAge := result.Col("min(age)").Get(i).(int64)
+			maxAge := result.Col("max(age)").Get(i).(int64)
 
 			if count != 4 {
 				t.Errorf("IT department: expected count 4, got %d", count)
 			}
-			if minAge != 25.0 {
-				t.Errorf("IT department: expected min age 25.0, got %f", minAge)
+			if minAge != 25 {
+				t.Errorf("IT department: expected min age 25, got %d", minAge)
 			}
-			if maxAge != 31.0 {
-				t.Errorf("IT department: expected max age 31.0, got %f", maxAge)
+			if maxAge != 31 {
+				t.Errorf("IT department: expected max age 31, got %d", maxAge)
 			}
 		}
 	}

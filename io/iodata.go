@@ -2,11 +2,14 @@ package io
 
 import (
 	"fmt"
+	"math"
 	"time"
+	"unicode/utf8"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
 	"github.com/caerbannogwhite/enchanter/series"
+	"github.com/caerbannogwhite/enchanter/utils"
 )
 
 type FileFormat string
@@ -153,6 +156,62 @@ func (iod *IoData) NRows() int {
 
 func (iod *IoData) NCols() int {
 	return len(iod.Series)
+}
+
+// nameAt returns the name of a column, which is empty when the column has no
+// metadata.
+func (iod *IoData) nameAt(i int) string {
+	if i < len(iod.SeriesMeta) {
+		return iod.SeriesMeta[i].Name
+	}
+	return ""
+}
+
+// checkTexts returns an error for the first column name or text that valid does
+// not accept. problem ends the sentence that starts with the text.
+func (iod *IoData) checkTexts(valid func(text string) bool, problem string) error {
+	for j, s := range iod.Series {
+		name := iod.nameAt(j)
+		if !valid(name) {
+			return fmt.Errorf("the column name %q %s", utils.Truncate(name, 60), problem)
+		}
+		texts, ok := s.(series.Strings)
+		if !ok {
+			continue
+		}
+		for i, text := range texts.Interned() {
+			if text != nil && !valid(*text) && !texts.IsNull(i) { // nil can be under a null
+				return fmt.Errorf("column '%s', row %d: the text %q %s", name, i, utils.Truncate(*text, 60), problem)
+			}
+		}
+	}
+	return nil
+}
+
+// checkFinite returns an error for the first infinite number.
+func checkFinite(s series.Float64s) error {
+	for i, v := range s.Float64s() {
+		if math.IsInf(v, 0) && !s.IsNull(i) {
+			return fmt.Errorf("row %d: the format has no value for %v", i, v)
+		}
+	}
+	return nil
+}
+
+// checkYears returns an error for the first time with a year that is not between first and
+// last. zone returns a time in the zone in which it is written.
+func checkYears(s series.Times, zone func(t time.Time) time.Time, first, last int) error {
+	for i, v := range s.Times() {
+		if year := zone(v).Year(); (year < first || year > last) && !s.IsNull(i) {
+			return fmt.Errorf("row %d: the format has no year %d", i, year)
+		}
+	}
+	return nil
+}
+
+// checkUtf8 returns an error when a column name or a text is not valid UTF-8.
+func (iod *IoData) checkUtf8() error {
+	return iod.checkTexts(utf8.ValidString, "is not valid UTF-8")
 }
 
 func (iod *IoData) ToCsv() *CsvWriter {

@@ -2,8 +2,8 @@ package io
 
 import (
 	"fmt"
+	"html"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/caerbannogwhite/enchanter"
@@ -72,27 +72,17 @@ func (w *HtmlWriter) Write() error {
 		return fmt.Errorf("writeHtml: no ioData specified")
 	}
 
-	if w.path != "" {
-		file, err := os.Create(w.path)
-		if err != nil {
-			return err
-		}
-		defer file.Close()
-		w.writer = file
+	if w.ioData.Error != nil {
+		return w.ioData.Error
 	}
 
-	if w.writer == nil {
-		return fmt.Errorf("writeHtml: no writer specified")
-	}
-
-	err := writeHtml(w.ioData, w.writer, w.naText, w.newLine, w.indent, w.datatables)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return writeOutput("writeHtml", w.path, w.writer, func(out io.Writer) error {
+		return writeHtml(w.ioData, out, w.naText, w.newLine, w.indent, w.datatables)
+	})
 }
 
+// writeHtml writes a page with the data in a table. Names and cells are escaped,
+// so a tag in the data shows as text.
 func writeHtml(ioData *IoData, writer io.Writer, naText, newLine, indent string, datatables bool) error {
 	head := ""
 	if datatables {
@@ -160,8 +150,8 @@ func writeHtml(ioData *IoData, writer io.Writer, naText, newLine, indent string,
 		return err
 	}
 
-	for _, meta := range ioData.SeriesMeta {
-		_, err = writer.Write([]byte(fmt.Sprintf("%s<th>%s</th>%s", indent5, meta.Name, newLine)))
+	for i := range ioData.Series {
+		_, err = writer.Write([]byte(fmt.Sprintf("%s<th>%s</th>%s", indent5, html.EscapeString(ioData.nameAt(i)), newLine)))
 		if err != nil {
 			return err
 		}
@@ -177,9 +167,9 @@ func writeHtml(ioData *IoData, writer io.Writer, naText, newLine, indent string,
 		rowBuffer.WriteString(indent3 + "<tr>" + newLine)
 		for _, s := range series {
 			if s.IsNull(i) {
-				rowBuffer.WriteString(fmt.Sprintf("%s<td>%s</td>%s", indent5, naText, newLine))
+				rowBuffer.WriteString(fmt.Sprintf("%s<td>%s</td>%s", indent5, html.EscapeString(naText), newLine))
 			} else {
-				rowBuffer.WriteString(fmt.Sprintf("%s<td>%s</td>%s", indent5, s.GetAsString(i), newLine))
+				rowBuffer.WriteString(fmt.Sprintf("%s<td>%s</td>%s", indent5, html.EscapeString(s.GetAsString(i)), newLine))
 			}
 		}
 		rowBuffer.WriteString(indent3 + "</tr>" + newLine)

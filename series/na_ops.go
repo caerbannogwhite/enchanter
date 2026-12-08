@@ -15,6 +15,9 @@ func (s NAs) And(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -23,32 +26,32 @@ func (s NAs) And(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot AND %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot AND %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -64,6 +67,9 @@ func (s NAs) Or(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -72,32 +78,32 @@ func (s NAs) Or(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot OR %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot OR %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -113,6 +119,9 @@ func (s NAs) Mul(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -121,80 +130,80 @@ func (s NAs) Mul(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot multiply %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot multiply %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot multiply %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot multiply %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot multiply %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -210,6 +219,9 @@ func (s NAs) Div(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -218,80 +230,80 @@ func (s NAs) Div(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot divide %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot divide %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot divide %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot divide %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot divide %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -307,6 +319,9 @@ func (s NAs) Mod(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -315,80 +330,80 @@ func (s NAs) Mod(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot use modulo %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot use modulo %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot use modulo %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot use modulo %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot use modulo %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -404,6 +419,9 @@ func (s NAs) Exp(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -412,80 +430,80 @@ func (s NAs) Exp(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot use exponentiation %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot use exponentiation %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot use exponentiation %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot use exponentiation %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot use exponentiation %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -501,6 +519,9 @@ func (s NAs) Add(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -509,128 +530,128 @@ func (s NAs) Add(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case Strings:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case Times:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot sum %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -646,6 +667,9 @@ func (s NAs) Sub(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -654,112 +678,112 @@ func (s NAs) Sub(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot subtract %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot subtract %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot subtract %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot subtract %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot subtract %s and %s", s.Type().String(), o.Type().String())}
 	case Times:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot subtract %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot subtract %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -775,6 +799,9 @@ func (s NAs) Eq(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -783,128 +810,128 @@ func (s NAs) Eq(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for equality %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for equality %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for equality %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for equality %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for equality %s and %s", s.Type().String(), o.Type().String())}
 	case Strings:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for equality %s and %s", s.Type().String(), o.Type().String())}
 	case Times:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for equality %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for equality %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -920,6 +947,9 @@ func (s NAs) Ne(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -928,128 +958,128 @@ func (s NAs) Ne(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for inequality %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for inequality %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for inequality %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for inequality %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for inequality %s and %s", s.Type().String(), o.Type().String())}
 	case Strings:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for inequality %s and %s", s.Type().String(), o.Type().String())}
 	case Times:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for inequality %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for inequality %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -1065,6 +1095,9 @@ func (s NAs) Gt(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -1073,128 +1106,128 @@ func (s NAs) Gt(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than %s and %s", s.Type().String(), o.Type().String())}
 	case Strings:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than %s and %s", s.Type().String(), o.Type().String())}
 	case Times:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -1210,6 +1243,9 @@ func (s NAs) Ge(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -1218,128 +1254,128 @@ func (s NAs) Ge(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Strings:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Times:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for greater than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -1355,6 +1391,9 @@ func (s NAs) Lt(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -1363,128 +1402,128 @@ func (s NAs) Lt(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than %s and %s", s.Type().String(), o.Type().String())}
 	case Strings:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than %s and %s", s.Type().String(), o.Type().String())}
 	case Times:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than %s and %s", s.Type().String(), o.Type().String())}
 	default:
@@ -1500,6 +1539,9 @@ func (s NAs) Le(other any) Series {
 	} else {
 		otherSeries = NewSeries(other, nil, false, false, s.ctx)
 	}
+	if err, ok := otherSeries.(Errors); ok {
+		return err
+	}
 	if s.ctx != otherSeries.Context() {
 		return Errors{fmt.Sprintf("Cannot operate on series with different contexts: %v and %v", s.ctx, otherSeries.Context())}
 	}
@@ -1508,128 +1550,128 @@ func (s NAs) Le(other any) Series {
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Bools:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Ints:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Int64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Float64s:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Strings:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Times:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	case Durations:
 		switch {
 		case s.Len() == 1 && o.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == 1:
 			resultSize := o.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case o.Len() == 1:
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		case s.Len() == o.Len():
 			resultSize := s.Len()
-			return NAs{size: resultSize}
+			return NAs{size: resultSize, ctx: s.ctx}
 		}
 		return Errors{fmt.Sprintf("Cannot compare for less than or equal to %s and %s", s.Type().String(), o.Type().String())}
 	default:

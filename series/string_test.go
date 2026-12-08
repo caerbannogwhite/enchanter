@@ -1008,25 +1008,47 @@ func Test_SeriesString_Logical_Ge(t *testing.T) {
 // pointers: every string operator dereferences the data uncheckedly by
 // the NA-text convention.
 func Test_SeriesString_AppendNAs(t *testing.T) {
-	s := NewSeriesString([]string{"a"}, nil, true, ctx).Append(NewSeriesNA(2, ctx))
-	if s.Len() != 3 || s.IsNull(0) || !s.IsNull(1) || !s.IsNull(2) {
-		t.Fatalf("expected [a null null], got len %d", s.Len())
-	}
-	for _, p := range s.(Strings).Interned() {
-		if p == nil {
-			t.Fatal("appended null slots must hold the interned NA text, not nil")
+	for _, n := range []int{1, 2} {
+		s := NewSeriesString([]string{"a"}, nil, true, ctx).Append(NewSeriesNA(n, ctx))
+		if s.Len() != n+1 || s.IsNull(0) || s.NullCount() != n {
+			t.Fatalf("expected a and %d nulls, got len %d, nulls %v", n, s.Len(), s.NullMask())
+		}
+		for _, p := range s.(Strings).Interned() {
+			if p == nil {
+				t.Fatal("appended null slots must hold the interned NA text, not nil")
+			}
+		}
+
+		// The concatenation that used to crash on the nil pointers.
+		res := s.Add("f")
+		if res.Err() != nil {
+			t.Fatal(res.Err())
+		}
+		if res.Get(0).(string) != "af" {
+			t.Errorf("value: expected af, got %v", res.Get(0))
+		}
+		if res.IsNull(0) || res.NullCount() != n {
+			t.Error("nulls must stay null through the concatenation")
 		}
 	}
+}
 
-	// The concatenation that used to crash on the nil pointers.
-	res := s.Add("f")
-	if res.Err() != nil {
-		t.Fatal(res.Err())
-	}
-	if res.Get(0).(string) != "af" {
-		t.Errorf("value: expected af, got %v", res.Get(0))
-	}
-	if !res.IsNull(1) || !res.IsNull(2) {
-		t.Error("nulls must stay null through the concatenation")
+// The string operations leave a null alone. Data shows the NA text for it, as
+// its doc comment says, and not a changed version of the text.
+func Test_SeriesString_OperationsSkipNulls(t *testing.T) {
+	s := NewSeriesString([]string{" ab ", ""}, []bool{false, true}, true, ctx)
+	for name, c := range map[string]struct {
+		got  Series
+		want string
+	}{
+		"ToUpper":   {s.ToUpper(), " AB "},
+		"ToLower":   {s.ToLower(), " ab "},
+		"TrimSpace": {s.TrimSpace(), "ab"},
+		"Trim":      {s.Trim(" aN"), "b"},
+		"Replace":   {s.Replace("a", "x", -1), " xb "},
+	} {
+		if data := c.got.Data().([]string); data[0] != c.want || data[1] != NA_TEXT || !c.got.IsNull(1) {
+			t.Errorf("%s: expected [%q %q] with a null at 1, got %q, nulls %v", name, c.want, NA_TEXT, data, c.got.NullMask())
+		}
 	}
 }

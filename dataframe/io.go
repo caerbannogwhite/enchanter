@@ -41,6 +41,11 @@ func (df DataFrame) ToIoData() *encio.IoData {
 
 // CsvReader reads CSV data into a DataFrame. Create one with ReadCsv,
 // configure it with the Set methods, then call Read.
+//
+// Without a schema, the first rows decide the type of each column: Bool, Int64,
+// Float64, Time or String. A date can be 2020-01-31, 01/31/2020, 31/01/2020, 01/31/20
+// or 31/01/20, also with a time. All dates of a column have the same order. When no
+// date shows which one, the month comes before the day.
 type CsvReader struct {
 	reader *encio.CsvReader
 }
@@ -62,6 +67,9 @@ func (r *CsvReader) SetDelimiter(delimiter rune) *CsvReader {
 	return r
 }
 
+// SetGuessDataTypeLen sets how many rows decide the types of the columns when there
+// is no schema. The default is 1000. A later cell that does not have the type of its
+// column is an error, unless it is a null.
 func (r *CsvReader) SetGuessDataTypeLen(guessDataTypeLen int) *CsvReader {
 	r.reader = r.reader.SetGuessDataTypeLen(guessDataTypeLen)
 	return r
@@ -77,6 +85,11 @@ func (r *CsvReader) SetPath(path string) *CsvReader {
 	return r
 }
 
+// SetNullValues sets if bools, numbers and times can be null. The default is false,
+// and a column of numbers with an empty cell is read as text. With true, an empty cell
+// is null, and so is a text for a missing value, such as NA, null, unknown or -. The
+// documentation of the CsvReader in the package io has the whole list. Any other text
+// is data and does not become null. A text column has no nulls.
 func (r *CsvReader) SetNullValues(nullValues bool) *CsvReader {
 	r.reader = r.reader.SetNullValues(nullValues)
 	return r
@@ -87,6 +100,8 @@ func (r *CsvReader) SetReader(reader io.Reader) *CsvReader {
 	return r
 }
 
+// SetSchema sets the type of every column. Durations such as 1h30m0s are only read
+// with a schema.
 func (r *CsvReader) SetSchema(schema *meta.Schema) *CsvReader {
 	r.reader = r.reader.SetSchema(schema)
 	return r
@@ -142,6 +157,15 @@ func (w *CsvWriter) SetNaText(naText string) *CsvWriter {
 	return w
 }
 
+// SetDateTimeFormat sets the format of all times. Without it, a column uses its
+// own format (Times.SetTimeFormat) or the one of the context. When these are the
+// default format, the times are written in UTC and with their fraction of a
+// second.
+func (w *CsvWriter) SetDateTimeFormat(dateTimeFormat string) *CsvWriter {
+	w.writer = w.writer.SetDateTimeFormat(dateTimeFormat)
+	return w
+}
+
 func (w *CsvWriter) SetEol(eol string) *CsvWriter {
 	w.writer = w.writer.SetEol(eol)
 	return w
@@ -169,7 +193,8 @@ func (w *CsvWriter) Write() error {
 ////////////////////////			JSON READER
 
 // JsonReader reads JSON data into a DataFrame. Create one with ReadJson,
-// configure it with the Set methods, then call Read.
+// configure it with the Set methods, then call Read. The format and the types are
+// described on io.JsonReader.
 type JsonReader struct {
 	reader *encio.JsonReader
 }
@@ -191,6 +216,8 @@ func (r *JsonReader) SetReader(reader io.Reader) *JsonReader {
 	return r
 }
 
+// SetSchema sets the type of every column, in the order of the file. Times and
+// durations are only read with a schema. The rules are described on io.JsonReader.
 func (r *JsonReader) SetSchema(schema *meta.Schema) *JsonReader {
 	r.reader = r.reader.SetSchema(schema)
 	return r
@@ -204,7 +231,8 @@ func (r *JsonReader) Read() DataFrame {
 ////////////////////////			JSON WRITER
 
 // JsonWriter writes JSON data from a DataFrame. Create one with WriteJson,
-// configure it with the Set methods, then call Write.
+// configure it with the Set methods, then call Write. The format is described
+// on io.JsonWriter.
 type JsonWriter struct {
 	writer *encio.JsonWriter
 }
@@ -244,6 +272,9 @@ func (w *JsonWriter) Write() error {
 
 // XptReader reads XPT data into a DataFrame. Create one with ReadXpt,
 // configure it with the Set methods, then call Read.
+//
+// It returns the first data set of the file. Numbers with the SAS format DATE
+// are read as times.
 type XptReader struct {
 	reader *encio.XptReader
 }
@@ -329,6 +360,9 @@ func (r *Sas7bdatReader) Read() DataFrame {
 
 // XptWriter writes XPT data from a DataFrame. Create one with WriteXpt,
 // configure it with the Set methods, then call Write.
+//
+// The file has the layout of the versions 5 and 6, also after SetVersion. It
+// has 8 bytes for the name of a column. A longer name is cut.
 type XptWriter struct {
 	writer *encio.XptWriter
 }
@@ -368,6 +402,10 @@ func (w *XptWriter) Write() error {
 
 // XlsxReader reads XLSX data into a DataFrame. Create one with ReadXlsx,
 // configure it with the Set methods, then call Read.
+//
+// The frame has the values of the cells, not what a spreadsheet shows: 12.345 in a
+// cell with the format 0.00 is 12.345. Dates are times, exact to the millisecond. A
+// time of day without a date and a number of hours are text, such as 18:30:00.
 type XlsxReader struct {
 	reader *encio.XlsxReader
 }
@@ -389,6 +427,8 @@ func (r *XlsxReader) SetSheet(sheet string) *XlsxReader {
 	return r
 }
 
+// SetHeader sets the row with the names of the columns. The first row is 0, which is
+// the default. The rows above the header are not read.
 func (r *XlsxReader) SetHeader(header int) *XlsxReader {
 	r.reader = r.reader.SetHeader(header)
 	return r
@@ -399,16 +439,21 @@ func (r *XlsxReader) SetRows(rows int) *XlsxReader {
 	return r
 }
 
+// SetGuessDataTypeLen sets how many rows decide the types of the columns when there
+// is no schema. The rules are those of CsvReader.
 func (r *XlsxReader) SetGuessDataTypeLen(guessDataTypeLen int) *XlsxReader {
 	r.reader = r.reader.SetGuessDataTypeLen(guessDataTypeLen)
 	return r
 }
 
+// SetNullValues sets if bools, numbers and times can be null. The rules are those of
+// CsvReader.
 func (r *XlsxReader) SetNullValues(nullValues bool) *XlsxReader {
 	r.reader = r.reader.SetNullValues(nullValues)
 	return r
 }
 
+// SetSchema sets the type of every column.
 func (r *XlsxReader) SetSchema(schema *meta.Schema) *XlsxReader {
 	r.reader = r.reader.SetSchema(schema)
 	return r
@@ -423,6 +468,10 @@ func (r *XlsxReader) Read() DataFrame {
 
 // XlsxWriter writes XLSX data from a DataFrame. Create one with WriteXlsx,
 // configure it with the Set methods, then call Write.
+//
+// A time is written as a date of a spreadsheet, in UTC and with milliseconds. A time
+// before 1900 is written as text, because Excel has no such dates. A duration is
+// written as its number of nanoseconds. A NaN is written like a null.
 type XlsxWriter struct {
 	writer *encio.XlsxWriter
 }
@@ -511,6 +560,9 @@ func (w *HtmlWriter) Write() error {
 
 // MarkdownWriter writes Markdown data from a DataFrame. Create one with WriteMarkdown,
 // configure it with the Set methods, then call Write.
+//
+// Every text is shown as it is. Characters that have a meaning in Markdown or HTML
+// get a backslash.
 type MarkdownWriter struct {
 	writer *encio.MarkDownWriter
 }
@@ -580,6 +632,9 @@ func (r *ParquetReader) Read() DataFrame {
 
 // ParquetWriter writes Parquet data from a DataFrame. Create one with WriteParquet,
 // configure it with the Set methods, then call Write.
+//
+// A column of Ints comes back as Int64s. Durations are an error, because Parquet has
+// no type for them.
 type ParquetWriter struct {
 	writer *encio.ParquetWriter
 }
@@ -629,6 +684,8 @@ func (r *ArrowIPCReader) Read() DataFrame {
 
 // ArrowIPCWriter writes Arrow IPC data from a DataFrame. Create one with WriteArrowIPC,
 // configure it with the Set methods, then call Write.
+//
+// A column of Ints comes back as Int64s.
 type ArrowIPCWriter struct {
 	writer *encio.ArrowIPCWriter
 }

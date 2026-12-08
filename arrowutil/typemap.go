@@ -1,6 +1,9 @@
 package arrowutil
 
 import (
+	"math"
+	"time"
+
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/caerbannogwhite/enchanter/meta"
 )
@@ -23,12 +26,36 @@ func BaseTypeToArrowType(bt meta.BaseType) arrow.DataType {
 	case meta.StringType:
 		return arrow.BinaryTypes.String
 	case meta.TimeType:
-		return arrow.FixedWidthTypes.Timestamp_ns
+		// The type of a column can have another unit, see TimestampType.
+		return TimestampType(nil, nil)
 	case meta.DurationType:
 		return &arrow.DurationType{Unit: arrow.Nanosecond}
 	default:
 		return nil
 	}
+}
+
+// The times that fit in a number of nanoseconds, from 1677 to 2262.
+var (
+	firstNano = time.Unix(0, math.MinInt64)
+	lastNano  = time.Unix(0, math.MaxInt64)
+)
+
+// TimestampType returns the Arrow type of a column of times. The times are in
+// UTC and the type has no time zone. The unit is the nanosecond, or the
+// microsecond when one of the times does not fit in nanoseconds.
+//
+// The null mask is bit-packed, with a set bit for a null. It can be empty.
+func TimestampType(times []time.Time, nullMask []uint8) *arrow.TimestampType {
+	for i, t := range times {
+		if len(nullMask) > 0 && nullMask[i>>3]&(1<<uint(i%8)) != 0 {
+			continue
+		}
+		if t.Before(firstNano) || t.After(lastNano) {
+			return &arrow.TimestampType{Unit: arrow.Microsecond}
+		}
+	}
+	return &arrow.TimestampType{Unit: arrow.Nanosecond}
 }
 
 // ArrowTypeToBaseType maps an Arrow DataType to the corresponding enchanter BaseType.

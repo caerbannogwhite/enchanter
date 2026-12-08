@@ -2,9 +2,11 @@ package io
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/apache/arrow-go/v18/arrow"
+	"github.com/apache/arrow-go/v18/arrow/array"
 	"github.com/apache/arrow-go/v18/arrow/ipc"
 	"github.com/apache/arrow-go/v18/arrow/memory"
 	"github.com/caerbannogwhite/enchanter"
@@ -89,6 +91,18 @@ func (r *ArrowIPCReader) Read() *IoData {
 		}
 	}
 
+	// A file without record batches has columns too. Their types are in the schema.
+	if reader.NumRecords() == 0 {
+		for _, field := range schema.Fields() {
+			s := emptySeries(field.Type, r.alloc, r.ctx)
+			if s.Err() != nil {
+				iod.Error = fmt.Errorf("ArrowIPCReader.Read: column %q: %w", field.Name, s.Err())
+				return iod
+			}
+			allSeries = append(allSeries, s)
+		}
+	}
+
 	// Build IoData
 	for j := 0; j < schema.NumFields(); j++ {
 		name := schema.Field(j).Name
@@ -103,8 +117,28 @@ func (r *ArrowIPCReader) Read() *IoData {
 	return iod
 }
 
+// emptySeries returns a series without elements for an Arrow type.
+func emptySeries(dataType arrow.DataType, alloc memory.Allocator, ctx *enchanter.Context) (empty series.Series) {
+	defer func() {
+		// arrow-go panics when it has no builder. The library does not support these types.
+		if recover() != nil {
+			empty = series.NewSeriesError("unsupported Arrow type " + dataType.Name())
+		}
+	}()
+	builder := array.NewBuilder(alloc, dataType)
+	defer builder.Release()
+	values := builder.NewArray()
+	defer values.Release()
+	return series.ArrowArrayToSeries(values, ctx)
+}
+
 ////////////////////////			ARROW IPC WRITER
 
+// ArrowIPCWriter writes an Arrow IPC file, which is also called Feather. A column of Ints is
+// written as int64 and comes back as Int64s. Times are written in UTC, in nanoseconds. When a
+// time of the column is before 1677 or after 2262, the unit is the microsecond.
+//
+// Write returns an error for text that is not valid UTF-8 and for years after 294246.
 type ArrowIPCWriter struct {
 	iod   *IoData
 	path  string
@@ -133,59 +167,28 @@ func (w *ArrowIPCWriter) Write() error {
 		return fmt.Errorf("ArrowIPCWriter.Write: no data")
 	}
 
-	// Build Arrow schema and record
-	fields := make([]arrow.Field, len(w.iod.Series))
-	cols := make([]arrow.Array, len(w.iod.Series))
-	var nrows int64 = 0
-	if len(w.iod.Series) > 0 {
-		nrows = int64(w.iod.Series[0].Len())
+	if w.iod.Error != nil {
+		return w.iod.Error
 	}
 
-	for i, s := range w.iod.Series {
-		name := ""
-		if i < len(w.iod.SeriesMeta) {
-			name = w.iod.SeriesMeta[i].Name
-		}
-
-		arr := s.ArrowArray()
-		if arr == nil {
-			return fmt.Errorf("ArrowIPCWriter.Write: column %d (%q) returned nil Arrow array", i, name)
-		}
-
-		fields[i] = arrow.Field{
-			Name:     name,
-			Type:     arr.DataType(),
-			Nullable: s.IsNullable(),
-		}
-		cols[i] = arr
+	rec, err := w.iod.arrowRecord()
+	if err != nil {
+		return fmt.Errorf("ArrowIPCWriter.Write: %w", err)
 	}
-
-	schema := arrow.NewSchema(fields, nil)
-	rec := makeRecord(schema, cols, nrows)
 	defer rec.Release()
-	// makeRecord retains the columns; drop our references so rec.Release()
-	// frees everything.
-	for _, c := range cols {
-		c.Release()
-	}
 
-	// Write to file
-	f, err := os.Create(w.path)
+	return writeOutput("ArrowIPCWriter.Write", w.path, nil, func(out io.Writer) error { return writeRecordAsArrowIPC(rec, w.alloc, out) })
+}
+
+func writeRecordAsArrowIPC(rec arrow.RecordBatch, alloc memory.Allocator, w io.Writer) error {
+	writer, err := ipc.NewFileWriter(w, ipc.WithSchema(rec.Schema()), ipc.WithAllocator(alloc))
 	if err != nil {
-		return fmt.Errorf("ArrowIPCWriter.Write: %w", err)
+		return err
 	}
-	defer f.Close()
-
-	writer, err := ipc.NewFileWriter(f, ipc.WithSchema(schema), ipc.WithAllocator(w.alloc))
-	if err != nil {
-		return fmt.Errorf("ArrowIPCWriter.Write: %w", err)
-	}
-
 	if err := writer.Write(rec); err != nil {
 		writer.Close()
-		return fmt.Errorf("ArrowIPCWriter.Write: %w", err)
+		return err
 	}
-
 	return writer.Close()
 }
 

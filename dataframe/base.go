@@ -1,10 +1,13 @@
 package dataframe
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/formatter"
@@ -13,20 +16,13 @@ import (
 	"github.com/caerbannogwhite/enchanter/utils"
 )
 
-type DataFramePartitionEntry struct {
-	index     int
-	name      string
-	partition series.SeriesPartition
-}
-
 type DataFrame struct {
 	isGrouped    bool
 	err          error
 	names        []string
 	series       []series.Series
-	partitions   []DataFramePartitionEntry
+	tail         *utils.Tail // guards the room behind names and series
 	groupByNames []string
-	sortParams   []SortParam
 	ctx          *enchanter.Context
 }
 
@@ -48,9 +44,10 @@ func (df DataFrame) Context() *enchanter.Context {
 	return df.ctx
 }
 
-// Names returns the names of the series in the dataframe.
+// Names returns the names of the series in the dataframe, in a slice of its
+// own.
 func (df DataFrame) Names() []string {
-	return df.names
+	return slices.Clone(df.names)
 }
 
 // Types returns the types of the series in the dataframe.
@@ -96,8 +93,20 @@ func (df DataFrame) ColIndex(name string) int {
 	return -1
 }
 
-func (df DataFrame) AddSeries(name string, series series.Series) DataFrame {
+// AddSeries returns a frame with the given column added at the end. The column
+// is not copied: the frame and the caller share its storage.
+func (df DataFrame) AddSeries(name string, s series.Series) DataFrame {
 	if df.err != nil {
+		return df
+	}
+
+	if s == nil {
+		df.err = fmt.Errorf("DataFrame.AddSeries: the series is nil")
+		return df
+	}
+
+	if s, ok := s.(series.Errors); ok {
+		df.err = fmt.Errorf("DataFrame.AddSeries: %w", s.Err())
 		return df
 	}
 
@@ -106,13 +115,20 @@ func (df DataFrame) AddSeries(name string, series series.Series) DataFrame {
 		return df
 	}
 
-	if df.NCols() > 0 && series.Len() != df.NRows() {
-		df.err = fmt.Errorf("DataFrame.AddSeries: series length (%d) does not match dataframe length (%d)", series.Len(), df.NRows())
+	if df.NCols() > 0 && s.Len() != df.NRows() {
+		df.err = fmt.Errorf("DataFrame.AddSeries: series length (%d) does not match dataframe length (%d)", s.Len(), df.NRows())
 		return df
 	}
 
+	// Another frame may have the same lists of columns and may have used the
+	// room behind them. Clip then makes append copy the lists.
+	if n := len(df.names); !df.tail.Claim(n, n+1) {
+		df.names = slices.Clip(df.names)
+		df.series = slices.Clip(df.series)
+		df.tail = utils.NewTail(n + 1)
+	}
 	df.names = append(df.names, name)
-	df.series = append(df.series, series)
+	df.series = append(df.series, s)
 
 	return df
 }
@@ -243,8 +259,20 @@ func (df DataFrame) AddSeriesFromDurations(name string, data []time.Duration, nu
 	return df.AddSeries(name, series.NewSeriesDuration(data, nullMask, makeCopy, df.ctx))
 }
 
+// Replace returns a frame with the named column replaced by the given one. The
+// column is not copied: the frame and the caller share its storage.
 func (df DataFrame) Replace(name string, s series.Series) DataFrame {
 	if df.err != nil {
+		return df
+	}
+
+	if s == nil {
+		df.err = fmt.Errorf("DataFrame.Replace: the series is nil")
+		return df
+	}
+
+	if s, ok := s.(series.Errors); ok {
+		df.err = fmt.Errorf("DataFrame.Replace: %w", s.Err())
 		return df
 	}
 
@@ -264,6 +292,8 @@ func (df DataFrame) Replace(name string, s series.Series) DataFrame {
 		return df
 	}
 
+	// Another frame may have the same list of columns.
+	df.series = slices.Clone(df.series)
 	df.series[index] = s
 	return df
 }
@@ -379,20 +409,16 @@ func (df DataFrame) SelectMatching(patterns ...string) DataFrame {
 		regexes[i] = regex
 	}
 
-	selected := make(map[string]bool)
-	for _, name := range df.names {
-		selected[name] = false
-	}
-
+	selected := make([]bool, len(df.names))
 	names := make([]string, 0)
 	seriesList := make([]series.Series, 0)
 
 	for _, regex := range regexes {
-		for _, name := range df.names {
-			if !selected[name] && regex.MatchString(name) {
-				selected[name] = true
+		for i, name := range df.names {
+			if !selected[i] && regex.MatchString(name) {
+				selected[i] = true
 				names = append(names, name)
-				seriesList = append(seriesList, df.Col(name))
+				seriesList = append(seriesList, df.series[i])
 			}
 		}
 	}
@@ -423,9 +449,23 @@ func (df DataFrame) SelectAt(indices ...int) DataFrame {
 	return selected
 }
 
+// Filter returns a new frame with the rows where the mask is true. The mask is
+// a bool series or a []bool with one element for each row. A row where the mask
+// is null is dropped: df.Filter(df.Col("age").Lt(18)) leaves out the rows
+// without an age.
 func (df DataFrame) Filter(mask any) DataFrame {
 	if df.err != nil {
 		return df
+	}
+
+	if mask, ok := mask.(series.Errors); ok {
+		df.err = fmt.Errorf("DataFrame.Filter: %w", mask.Err())
+		return df
+	}
+
+	// The condition is null in every row.
+	if na, ok := mask.(series.NAs); ok {
+		mask = make([]bool, na.Len())
 	}
 
 	var maskSeries series.Bools
@@ -444,6 +484,15 @@ func (df DataFrame) Filter(mask any) DataFrame {
 	if maskSeries.Len() != df.NRows() {
 		df.err = fmt.Errorf("DataFrame.Filter: mask length (%d) does not match dataframe length (%d)", maskSeries.Len(), df.NRows())
 		return df
+	}
+
+	// Every column would replace the nulls of the mask, so do it once here.
+	if maskSeries.HasNull() {
+		selected := slices.Clone(maskSeries.Bools())
+		for i := range selected {
+			selected[i] = selected[i] && !maskSeries.IsNull(i)
+		}
+		maskSeries = series.NewSeriesBool(selected, nil, false, df.ctx)
 	}
 
 	seriesList := make([]series.Series, 0)
@@ -484,48 +533,11 @@ func (df DataFrame) GroupBy(by ...string) DataFrame {
 		}
 	}
 
-	// Lazy: just record the grouping. No partitions are built here; they are
-	// materialized on demand (see buildPartitions) by the few callers that
-	// still need them (Join).
+	// Lazy: just record the grouping. Agg reads the columns when it runs.
 	df.isGrouped = true
-	df.groupByNames = by
-	df.partitions = nil
+	df.groupByNames = slices.Clone(by)
 
 	return df
-}
-
-// buildPartitions materializes the partition chain for the recorded
-// group-by columns (df.groupByNames). DataFrame is passed by value, so
-// there is nowhere durable to cache the result across calls; it is rebuilt
-// fresh every time. Only the legacy Join path calls this — the new Agg
-// engine (Task 8) reads the raw series directly and never needs it.
-func (df DataFrame) buildPartitions() []DataFramePartitionEntry {
-	partitions := make([]DataFramePartitionEntry, len(df.groupByNames))
-
-	for partitionsIndex, name := range df.groupByNames {
-		i := df.ColIndex(name)
-		s := df.series[i]
-
-		// First partition: group the series
-		if partitionsIndex == 0 {
-			partitions[partitionsIndex] = DataFramePartitionEntry{
-				index:     i,
-				name:      name,
-				partition: s.Group().Partition(),
-			}
-		} else
-
-		// Subsequent partitions: sub-group the series
-		{
-			partitions[partitionsIndex] = DataFramePartitionEntry{
-				index:     i,
-				name:      name,
-				partition: s.GroupBy(partitions[partitionsIndex-1].partition).Partition(),
-			}
-		}
-	}
-
-	return partitions
 }
 
 func (df DataFrame) Ungroup() DataFrame {
@@ -535,29 +547,18 @@ func (df DataFrame) Ungroup() DataFrame {
 
 	df.isGrouped = false
 	df.groupByNames = nil
-	df.partitions = nil
 	return df
 }
 
-func (df DataFrame) getPartitions() []series.SeriesPartition {
-	if df.err != nil {
-		return nil
-	}
-
-	if df.isGrouped {
-		built := df.buildPartitions()
-		partitions := make([]series.SeriesPartition, len(built))
-		for i, partition := range built {
-			partitions[i] = partition.partition
-		}
-		return partitions
-	} else {
-		return nil
-	}
-}
-
 // Join joins the two frames on the given columns, or on every same-named
-// column when none are given. Null keys match null keys.
+// column when none are given. Two rows match when every key is equal. Null
+// keys match null keys, and NaN keys match NaN keys.
+//
+// The key columns come first, then the other columns of the left frame and
+// those of the right frame. When both frames have a name, the column of the
+// left frame gets the suffix _x and the one of the right frame _y. The suffix
+// is added again when there is already a column with the new name, as in
+// v_x_x.
 //
 // The output row order is part of the contract. Rows follow the left
 // frame's row order, and a row with several matches produces consecutive
@@ -566,6 +567,11 @@ func (df DataFrame) getPartitions() []series.SeriesPartition {
 // right rows come last, in the right frame's row order.
 func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame {
 	if df.err != nil {
+		return df
+	}
+
+	if other.err != nil {
+		df.err = fmt.Errorf("DataFrame.Join: error in the right dataframe: %w", other.err)
 		return df
 	}
 
@@ -629,8 +635,9 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 
 	// CASE: on is empty -> use all columns with the same name
 	if len(on) == 0 {
-		for _, name := range df.Names() {
-			if other.ColIndex(name) != -1 {
+		on = nil // the slice of the caller can have room behind it
+		for _, name := range df.names {
+			if other.ColIndex(name) != -1 && !slices.Contains(on, name) {
 				on = append(on, name)
 			}
 		}
@@ -650,183 +657,14 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 		}
 	}
 
-	// Group the dataframes by the join columns
-	dfGrouped := df.GroupBy(on...)
-	otherGrouped := other.GroupBy(on...)
-
-	colsDiffA := make([]string, 0)
-	colsDiffB := make([]string, 0)
-
-	// Get the columns that are not in the join columns
-	for _, name := range df.Names() {
-		found := false
-		for _, joinName := range on {
-			if name == joinName {
-				found = true
-				break
-			}
-		}
-		if !found {
-			colsDiffA = append(colsDiffA, name)
-		}
-	}
-
-	for _, name := range other.Names() {
-		found := false
-		for _, joinName := range on {
-			if name == joinName {
-				found = true
-				break
-			}
-		}
-		if !found {
-			colsDiffB = append(colsDiffB, name)
-		}
-	}
-
-	// Get the columns that are in both dataframes
-	commonCols := make(map[string]bool)
-	for _, name := range df.Names() {
-		for _, otherName := range other.Names() {
-			if name == otherName {
-				commonCols[name] = true
-				break
-			}
-		}
-	}
-
 	joined := NewDataFrame(df.ctx)
 
-	pA := dfGrouped.getPartitions()
-	pB := otherGrouped.getPartitions()
-
-	// Get the maps, keys and sort them
-	mapA := pA[len(pA)-1].GetMap()
-	mapB := pB[len(pB)-1].GetMap()
-
-	keysA := make([]int64, 0, len(mapA))
-	keysB := make([]int64, 0, len(mapB))
-
-	for key := range mapA {
-		keysA = append(keysA, key)
+	leftIDs, rightIDs, count, err := numberJoinRows(df, other, on)
+	if err != nil {
+		df.err = fmt.Errorf("DataFrame.Join: %w", err)
+		return df
 	}
-
-	for key := range mapB {
-		keysB = append(keysB, key)
-	}
-
-	sort.Slice(keysA, func(i, j int) bool { return keysA[i] < keysA[j] })
-	sort.Slice(keysB, func(i, j int) bool { return keysB[i] < keysB[j] })
-
-	// Find the intersection
-	keysAOnly := make([]int64, 0, len(keysA))
-	keysBOnly := make([]int64, 0, len(keysB))
-	keysIntersection := make([]int64, 0, len(keysA))
-
-	var i, j int = 0, 0
-	for i < len(keysA) && j < len(keysB) {
-		if keysA[i] < keysB[j] {
-			keysAOnly = append(keysAOnly, keysA[i])
-			i++
-		} else if keysA[i] > keysB[j] {
-			keysBOnly = append(keysBOnly, keysB[j])
-			j++
-		} else {
-			keysIntersection = append(keysIntersection, keysA[i])
-			i++
-			j++
-		}
-	}
-
-	for i < len(keysA) {
-		keysAOnly = append(keysAOnly, keysA[i])
-		i++
-	}
-
-	for j < len(keysB) {
-		keysBOnly = append(keysBOnly, keysB[j])
-		j++
-	}
-
-	// Materialize the matching row pairs. The grouping code assigns group
-	// ids in no useful order, so every output segment is sorted by row
-	// index: the promised row order does not depend on grouping internals.
-	type pair struct{ a, b int }
-
-	matched := make([]pair, 0)
-	for _, key := range keysIntersection {
-		for _, indexA := range mapA[key] {
-			for _, indexB := range mapB[key] {
-				matched = append(matched, pair{indexA, indexB})
-			}
-		}
-	}
-
-	aOnly := make([]int, 0)
-	for _, key := range keysAOnly {
-		aOnly = append(aOnly, mapA[key]...)
-	}
-	sort.Ints(aOnly)
-
-	bOnly := make([]int, 0)
-	for _, key := range keysBOnly {
-		bOnly = append(bOnly, mapB[key]...)
-	}
-	sort.Ints(bOnly)
-
-	byLeftRow := func(p []pair) {
-		sort.Slice(p, func(i, j int) bool {
-			if p[i].a != p[j].a {
-				return p[i].a < p[j].a
-			}
-			return p[i].b < p[j].b
-		})
-	}
-
-	// indexB is -1 where a left row has no match; indexA is -1 where a
-	// right row has none.
-	var pairs []pair
-	switch how {
-	case JoinInner:
-		pairs = matched
-		byLeftRow(pairs)
-
-	case JoinLeft:
-		pairs = matched
-		for _, a := range aOnly {
-			pairs = append(pairs, pair{a, -1})
-		}
-		byLeftRow(pairs)
-
-	case JoinRight:
-		pairs = matched
-		for _, b := range bOnly {
-			pairs = append(pairs, pair{-1, b})
-		}
-		sort.Slice(pairs, func(i, j int) bool {
-			if pairs[i].b != pairs[j].b {
-				return pairs[i].b < pairs[j].b
-			}
-			return pairs[i].a < pairs[j].a
-		})
-
-	case JoinOuter:
-		pairs = matched
-		for _, a := range aOnly {
-			pairs = append(pairs, pair{a, -1})
-		}
-		byLeftRow(pairs)
-		for _, b := range bOnly {
-			pairs = append(pairs, pair{-1, b})
-		}
-	}
-
-	indicesA := make([]int, len(pairs))
-	indicesB := make([]int, len(pairs))
-	for i, p := range pairs {
-		indicesA[i] = p.a
-		indicesB[i] = p.b
-	}
+	indicesA, indicesB, rightOnly := matchJoinRows(how, leftIDs, rightIDs, count)
 
 	// Join columns: the key values come from the side that has every row.
 	// An outer join has no such side, so the left-ordered part comes from
@@ -838,7 +676,7 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 		case JoinRight:
 			keyCol = other.Col(name).TakeIndices(indicesB)
 		case JoinOuter:
-			cut := len(pairs) - len(bOnly)
+			cut := len(indicesA) - rightOnly
 			keyCol = df.Col(name).TakeIndices(indicesA[:cut]).
 				Append(other.Col(name).TakeIndices(indicesB[cut:]))
 		default:
@@ -847,77 +685,54 @@ func (df DataFrame) Join(how JoinType, other DataFrame, on ...string) DataFrame 
 		joined = joined.AddSeries(name, keyCol)
 	}
 
-	// The remaining left columns, null where the row exists only in the
-	// right frame.
-	for _, name := range colsDiffA {
-		ser_ := joinGather(df.Col(name), indicesA, df.ctx)
-		if commonCols[name] {
-			name += "_x"
+	// The other columns, null where the row exists only in the other frame. A
+	// frame can have a name twice, so they are taken by position. The first
+	// column with the name of a key is the key.
+	names := [2]map[string]bool{{}, {}}
+	for i, side := range []DataFrame{df, other} {
+		for _, name := range side.names {
+			names[i][name] = true
 		}
-		joined = joined.AddSeries(name, ser_)
 	}
-
-	// The remaining right columns, null where the row exists only in the
-	// left frame.
-	for _, name := range colsDiffB {
-		ser_ := joinGather(other.Col(name), indicesB, df.ctx)
-		if commonCols[name] {
-			name += "_y"
+	added := map[string]bool{}
+	addRest := func(side DataFrame, indices []int, otherNames map[string]bool, suffix string) {
+		last := map[string]string{} // the last new name for each name
+		for i, name := range side.names {
+			if slices.Contains(on, name) && side.ColIndex(name) == i {
+				continue
+			}
+			if otherNames[name] {
+				newName := cmp.Or(last[name], name) + suffix
+				for names[0][newName] || names[1][newName] || added[newName] {
+					newName += suffix
+				}
+				added[newName], last[name] = true, newName
+				name = newName
+			}
+			joined = joined.AddSeries(name, joinGather(side.series[i], indices))
 		}
-		joined = joined.AddSeries(name, ser_)
 	}
+	addRest(df, indicesA, names[1], "_x")
+	addRest(other, indicesB, names[0], "_y")
 
 	return joined
 }
 
-// allNullSeries builds a series of the given type whose elements are all
-// null.
-func allNullSeries(t meta.BaseType, size int, ctx *enchanter.Context) series.Series {
-	mask := make([]bool, size)
-	for i := range mask {
-		mask[i] = true
-	}
-	switch t {
-	case meta.BoolType:
-		return series.NewSeriesBool(make([]bool, size), mask, false, ctx)
-	case meta.IntType:
-		return series.NewSeriesInt(make([]int, size), mask, false, ctx)
-	case meta.Int64Type:
-		return series.NewSeriesInt64(make([]int64, size), mask, false, ctx)
-	case meta.Float64Type:
-		return series.NewSeriesFloat64(make([]float64, size), mask, false, ctx)
-	case meta.StringType:
-		return series.NewSeriesString(make([]string, size), mask, false, ctx)
-	case meta.TimeType:
-		return series.NewSeriesTime(make([]time.Time, size), mask, false, ctx)
-	case meta.DurationType:
-		return series.NewSeriesDuration(make([]time.Duration, size), mask, false, ctx)
-	}
-	return series.NewSeriesError(fmt.Sprintf("allNullSeries: unsupported type %v", t))
-}
-
-// joinGather returns the elements of s at the given indices, in order,
-// where index -1 produces a null element. One null element is put in
-// front of a fresh copy of the series, so index v gathers as v+1 and -1
-// lands on the null.
-func joinGather(s series.Series, indices []int, ctx *enchanter.Context) series.Series {
-	hasNull := false
-	for _, v := range indices {
-		if v == -1 {
-			hasNull = true
-			break
-		}
-	}
-	if !hasNull {
+// joinGather returns the elements of s at the given indices, in order, where
+// index -1 produces a null element. It adds one null behind the elements, and
+// -1 takes that one.
+func joinGather(s series.Series, indices []int) series.Series {
+	if !slices.Contains(indices, -1) {
 		return s.TakeIndices(indices)
 	}
 
-	ext := allNullSeries(s.Type(), 1, ctx).Append(s)
-	safe := make([]int, len(indices))
-	for i, v := range indices {
-		safe[i] = v + 1
+	at := slices.Clone(indices)
+	for i, v := range at {
+		if v == -1 {
+			at[i] = s.Len()
+		}
 	}
-	return ext.TakeIndices(safe)
+	return s.UnGroup().Append(nil).TakeIndices(at)
 }
 
 // Slice returns the rows in the half-open interval [start, end).
@@ -970,32 +785,10 @@ func (df DataFrame) Len() int {
 	return df.series[0].Len()
 }
 
-// seriesSorter is the sorting surface the dataframe needs from a series.
-// Every concrete series type implements these methods; they are not part
-// of the public Series interface.
-type seriesSorter interface {
-	Less(i, j int) bool
-	Equal(i, j int) bool
-	Swap(i, j int)
-}
-
-func (df DataFrame) Less(i, j int) bool {
-	for _, param := range df.sortParams {
-		s := param._series.(seriesSorter)
-		if !s.Equal(i, j) {
-			return (param.asc && s.Less(i, j)) || (!param.asc && s.Less(j, i))
-		}
-	}
-
-	return false
-}
-
-func (df DataFrame) Swap(i, j int) {
-	for _, series := range df.series {
-		series.(seriesSorter).Swap(i, j)
-	}
-}
-
+// OrderBy returns a new frame with the rows sorted by the given columns: by
+// the first one, then by the next one where the first is equal, and so on.
+// Rows that are equal in every column keep their order. In ascending order the
+// values come first, then NaN, then the nulls. Descending order is the reverse.
 func (df DataFrame) OrderBy(params ...SortParam) DataFrame {
 	if df.err != nil {
 		return df
@@ -1008,32 +801,47 @@ func (df DataFrame) OrderBy(params ...SortParam) DataFrame {
 
 	// CHECK: params must have unique names and names must be valid
 	paramNames := make(map[string]bool)
-	for i, param := range params {
+	compare := make([]func(i, j int) int, len(params))
+	for k, param := range params {
 		if paramNames[param.name] {
 			df.err = fmt.Errorf("DataFrame.OrderBy: series names must be unique")
 			return df
 		}
 		paramNames[param.name] = true
 
-		if series := df.seriesByName(param.name); series != nil {
-			params[i]._series = series
-		} else {
+		series := df.seriesByName(param.name)
+		if series == nil {
 			df.err = fmt.Errorf("DataFrame.OrderBy: series \"%s\" not found", param.name)
 			return df
 		}
+		compare[k] = rowComparer(series)
 	}
 
-	df.sortParams = params
-	sort.Sort(df)
-	df.sortParams = nil
+	// Sort the row numbers and gather the rows. The columns are shared with
+	// other frames, so they cannot be sorted in place.
+	order := make([]int, df.NRows())
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(i, j int) int {
+		for k, param := range params {
+			if c := compare[k](i, j); c != 0 {
+				if param.asc {
+					return c
+				}
+				return -c
+			}
+		}
+		return cmp.Compare(i, j)
+	})
 
-	return df
+	return df.takeIndices(order)
 }
 
 ////////////////////////			SUMMARY
 
 func (df DataFrame) Agg(aggregators ...aggregator) aggregatorBuilder {
-	return aggregatorBuilder{df, true, aggregators}
+	return aggregatorBuilder{df, true, slices.Clone(aggregators)}
 }
 
 // buildGroupKeyCols returns the group-by columns, in the order recorded by
@@ -1149,11 +957,20 @@ func (df DataFrame) Table(params PPrintParams) string {
 	nColsOut := 0
 	actualWidthsSum := 0
 
+	// fit returns the width of column i, given the width of its content. The first
+	// column is always in the table, so it must not be wider than the table.
+	fit := func(i, width int) int {
+		if i == 0 {
+			width = min(width, params.width-3)
+		}
+		return max(width, len(df.series[i].Type().String()))
+	}
+
 	widths := make([]int, df.NCols())
 	for i, name := range df.names {
-		widths[i] = max(len(df.series[i].Type().String()), len(name))
+		widths[i] = fit(i, utf8.RuneCountInString(name))
 		actualWidthsSum += widths[i] + 3
-		if actualWidthsSum > params.width {
+		if i > 0 && actualWidthsSum > params.width {
 			break
 		}
 		nColsOut++
@@ -1165,112 +982,47 @@ func (df DataFrame) Table(params PPrintParams) string {
 		nRowsOut = min(params.nrows, df.NRows())
 	}
 
-	addTail := false
-	if df.NRows() > nRowsOut+params.tailLen {
-		addTail = true
-		nRowsOut -= params.tailLen
+	// When rows are left out, show the first ones and the last ones.
+	nRowsTail := 0
+	if df.NRows() > nRowsOut {
+		nRowsTail = max(0, min(params.tailLen, nRowsOut-1))
+		nRowsOut -= nRowsTail
+	}
+	tailStart := df.NRows() - nRowsTail
+
+	// cell returns an element as its formatter takes it: a number as it is, nil for a
+	// null, and everything else as text.
+	cell := func(s series.Series, i int) any {
+		if s.IsNull(i) {
+			return nil
+		}
+		switch s.Type() {
+		case meta.IntType, meta.Int64Type, meta.Float64Type:
+			return s.Get(i)
+		}
+		return s.GetAsString(i)
 	}
 
 	formatters := make([]formatter.Formatter, nColsOut)
-	for i := 0; i < nColsOut; i++ {
-		switch df.series[i].Type() {
-		// Durations render as their text form: the numeric formatter has no
-		// notion of them and used to print every one as the NA text.
-		case meta.BoolType, meta.StringType, meta.TimeType, meta.DurationType:
-			formatters[i] = formatter.NewStringFormatter().
-				SetUseLipGloss(params.useLipGloss)
-		// Integer columns print whole numbers; the adaptive decimal digits
-		// are for floats.
-		case meta.IntType, meta.Int64Type:
-			formatters[i] = formatter.NewNumericFormatter().
-				SetUseLipGloss(params.useLipGloss).
-				SetNaText(df.ctx.GetNaText()).
-				SetTruncateOutput(true).
-				SetDecimalDigits(0)
-		case meta.Float64Type:
-			formatters[i] = formatter.NewNumericFormatter().
+	for j, s := range df.series[:nColsOut] {
+		switch s.Type() {
+		case meta.IntType, meta.Int64Type, meta.Float64Type:
+			formatters[j] = formatter.NewNumericFormatter().
 				SetUseLipGloss(params.useLipGloss).
 				SetNaText(df.ctx.GetNaText()).
 				SetTruncateOutput(true)
+		default:
+			formatters[j] = formatter.NewStringFormatter().
+				SetUseLipGloss(params.useLipGloss).
+				SetNaText(df.ctx.GetNaText()).
+				SetTruncateOutput(s.Type() == meta.StringType)
 		}
 
-		switch s := df.series[i].(type) {
-		case series.Bools:
-			for _, v := range s.DataAsString()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.DataAsString()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Ints:
-			for _, v := range s.Ints()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.Ints()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Int64s:
-			for _, v := range s.Int64s()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.Int64s()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Float64s:
-			for _, v := range s.Float64s()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.Float64s()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Strings:
-			for _, v := range s.Strings()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.Strings()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Times:
-			for _, v := range s.DataAsString()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.DataAsString()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
-
-		case series.Durations:
-			for _, v := range s.DataAsString()[:nRowsOut] {
-				formatters[i].Push(v)
-			}
-
-			if addTail {
-				for _, v := range s.DataAsString()[df.NRows()-params.tailLen:] {
-					formatters[i].Push(v)
-				}
-			}
+		for i := 0; i < nRowsOut; i++ {
+			formatters[j].Push(cell(s, i))
+		}
+		for i := tailStart; i < df.NRows(); i++ {
+			formatters[j].Push(cell(s, i))
 		}
 	}
 
@@ -1280,9 +1032,9 @@ func (df DataFrame) Table(params PPrintParams) string {
 	nColsOut = 0
 	for i, f := range formatters {
 		f.Compute()
-		widths[i] = max(f.GetMaxWidth(), widths[i])
+		widths[i] = fit(i, max(f.GetMaxWidth(), widths[i]))
 		actualWidthsSum += widths[i] + 3
-		if actualWidthsSum > params.width {
+		if i > 0 && actualWidthsSum > params.width {
 			break
 		}
 		nColsOut++
@@ -1353,61 +1105,32 @@ func (df DataFrame) Table(params PPrintParams) string {
 	buffer += "┤\n"
 
 	// data
-	for i := 0; i < nRowsOut; i++ {
-		buffer += params.indent + "│"
-		for j, c := range df.series[:nColsOut] {
-			switch s := c.(type) {
-			case series.Bools:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.GetAsString(i), s.IsNull(i))) + "│"
-			case series.Ints:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-			case series.Int64s:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-			case series.Float64s:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-			case series.Strings:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-			case series.Times:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.GetAsString(i), s.IsNull(i))) + "│"
-			case series.Durations:
-				buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.GetAsString(i), s.IsNull(i))) + "│"
-			}
+	var rows strings.Builder
+	addRow := func(i int) {
+		rows.WriteString(params.indent + "│")
+		for j, s := range df.series[:nColsOut] {
+			rows.WriteString(" " + formatters[j].Format(widths[j], cell(s, i), s.IsNull(i)) + " │")
 		}
-		buffer += "\n"
+		rows.WriteString("\n")
+	}
+	for i := 0; i < nRowsOut; i++ {
+		addRow(i)
 	}
 
-	if addTail {
-		// separator (bottom)
-		buffer += params.indent + "┊"
+	if nRowsOut < tailStart {
+		// separator (rows left out)
+		rows.WriteString(params.indent + "┊")
 		for j := range df.series[:nColsOut] {
-			buffer += utils.Center("⋮", widths[j]+2) + "┊"
+			rows.WriteString(utils.Center("⋮", widths[j]+2) + "┊")
 		}
-		buffer += "\n"
+		rows.WriteString("\n")
 
 		// tail
-		for i := df.NRows() - params.tailLen; i < df.NRows(); i++ {
-			buffer += params.indent + "│"
-			for j, c := range df.series[:nColsOut] {
-				switch s := c.(type) {
-				case series.Bools:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.GetAsString(i), s.IsNull(i))) + "│"
-				case series.Ints:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-				case series.Int64s:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-				case series.Float64s:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-				case series.Strings:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-				case series.Times:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.GetAsString(i), s.IsNull(i))) + "│"
-				case series.Durations:
-					buffer += fmt.Sprintf(" %s ", formatters[j].Format(widths[j], s.Get(i), s.IsNull(i))) + "│"
-				}
-			}
-			buffer += "\n"
+		for i := tailStart; i < df.NRows(); i++ {
+			addRow(i)
 		}
 	}
+	buffer += rows.String()
 
 	// end
 	buffer += params.indent + "╰"

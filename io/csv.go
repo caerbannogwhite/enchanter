@@ -3,6 +3,7 @@ package io
 import (
 	"bufio"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,8 +13,25 @@ import (
 
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
+	"github.com/caerbannogwhite/enchanter/series"
 )
 
+// CsvReader reads a CSV file. Without a schema, the first rows decide the type of
+// each column:
+//
+//   - Bool for true, false, t and f, in upper or lower case
+//   - Int64 for whole numbers, and Float64 when there are also decimals
+//   - Time for dates, with or without a time
+//   - String for all other text, and when the cells have several types
+//
+// A date can be 2020-01-31, 01/31/2020 or 31/01/2020, with / or - between the numbers.
+// It can also be 01/31/20 or 31/01/20. A date such as 19-05-21 is text, because the year
+// can be the first or the last number. All dates of a column have the same order. When
+// there is 31/01/2020 in the column, 03/04/2020 is April 3. When no date shows the order,
+// the month comes first.
+//
+// Empty lines are skipped, so in a file with one column an empty cell must be "". A line
+// break in a cell is read as \n, also when it is \r\n in the file.
 type CsvReader struct {
 	header           bool
 	rows             int
@@ -50,6 +68,9 @@ func (r *CsvReader) SetDelimiter(delimiter rune) *CsvReader {
 	return r
 }
 
+// SetGuessDataTypeLen sets how many rows decide the types when there is no schema.
+// The default is 1000. A later cell that does not have the type of its column is an
+// error, unless it is a null.
 func (r *CsvReader) SetGuessDataTypeLen(guessDataTypeLen int) *CsvReader {
 	r.guessDataTypeLen = guessDataTypeLen
 	return r
@@ -65,6 +86,20 @@ func (r *CsvReader) SetPath(path string) *CsvReader {
 	return r
 }
 
+// SetNullValues sets if bools, numbers and times can be null. The default is false,
+// and a column of numbers with an empty cell is read as text. With true, these cells
+// are null:
+//
+//   - an empty cell, and a cell that has only signs such as - or ?
+//   - NA, N/A, NaN, NaT, null, none, nil, missing, unknown, undefined, not available and
+//     not applicable, in upper or lower case, also as in <NA> or (null)
+//   - \N, which MySQL and PostgreSQL write
+//   - the errors of a spreadsheet, such as #DIV/0!, also those of Excel in other languages
+//   - the date 0000-00-00
+//   - the text of Context.SetNaText, which CsvWriter writes for a null
+//
+// Any other text is data and does not become null. A text column has no nulls. In a
+// column with decimals, NaN is a number.
 func (r *CsvReader) SetNullValues(nullValues bool) *CsvReader {
 	r.nullValues = nullValues
 	return r
@@ -75,6 +110,8 @@ func (r *CsvReader) SetReader(reader io.Reader) *CsvReader {
 	return r
 }
 
+// SetSchema sets the type of every column. Durations such as 1h30m0s are only read
+// with a schema.
 func (r *CsvReader) SetSchema(schema *meta.Schema) *CsvReader {
 	r.schema = schema
 	return r
@@ -106,6 +143,25 @@ func (r *CsvReader) Read() *IoData {
 	return r.readCsv()
 }
 
+// csvRows reads the rows of a CSV file. A row with more or fewer fields than the
+// first one is an error: there is no way to tell which of its fields belong to
+// which column.
+type csvRows struct{ *csv.Reader }
+
+func (r csvRows) Read() ([]string, error) {
+	record, err := r.Reader.Read()
+	if errors.Is(err, csv.ErrFieldCount) {
+		line, _ := r.FieldPos(0)
+		err = fmt.Errorf("line %d: %w: expected %d, got %d", line, csv.ErrFieldCount, r.FieldsPerRecord, len(record))
+	}
+	return record, err
+}
+
+func (r csvRows) position(cell int) string {
+	line, _ := r.FieldPos(cell)
+	return fmt.Sprintf("line %d, column %d", line, cell+1)
+}
+
 // readCsv reads a CSV file and returns a IoData.
 func (r *CsvReader) readCsv() *IoData {
 
@@ -117,7 +173,6 @@ func (r *CsvReader) readCsv() *IoData {
 		return &IoData{Error: fmt.Errorf("readCsv: no context specified")}
 	}
 
-	var err error
 	var fileMeta FileMeta
 
 	if r.path != "" {
@@ -139,10 +194,20 @@ func (r *CsvReader) readCsv() *IoData {
 		fileMeta.FileFormat = FILE_FORMAT_CSV
 	}
 
+	// Excel and other programs start a UTF-8 file with a byte order mark.
+	const byteOrderMark = "\ufeff"
+	content := bufio.NewReader(r.reader)
+	start, err := content.Peek(len(byteOrderMark))
+	if err != nil && err != io.EOF {
+		return &IoData{Error: fmt.Errorf("readCsv: %w", err)}
+	}
+	if string(start) == byteOrderMark {
+		content.Discard(len(byteOrderMark))
+	}
+
 	// Initialize CSV reader
-	csvReader := csv.NewReader(r.reader)
+	csvReader := csvRows{csv.NewReader(content)}
 	csvReader.Comma = r.delimiter
-	csvReader.FieldsPerRecord = -1
 
 	// Read header if present
 	var seriesMeta []SeriesMeta
@@ -159,8 +224,11 @@ func (r *CsvReader) readCsv() *IoData {
 	}
 
 	series, err := readRowData(csvReader, r.nullValues, r.guessDataTypeLen, r.rows, r.schema, r.ctx)
+	if err == nil && r.header {
+		series, err = matchHeader(series, len(seriesMeta), r.ctx)
+	}
 	if err != nil {
-		return &IoData{Error: err}
+		return &IoData{Error: fmt.Errorf("readCsv: %w", err)}
 	}
 
 	// Generate names if not present
@@ -184,12 +252,22 @@ func (r *CsvReader) readCsv() *IoData {
 	}
 }
 
+// CsvQuotingType says which cells the CSV writer puts between quotes. Text with
+// a delimiter, a quote or a line break in it, and a column name with one of
+// these, gets quotes in every mode except CsvQuotingNone.
 type CsvQuotingType int
 
 const (
+	// CsvQuotingNone never adds quotes. Text with a delimiter, a quote or a line
+	// break in it gives a file that cannot be read back.
 	CsvQuotingNone CsvQuotingType = iota
+	// CsvQuotingAll puts every cell between quotes, except the nulls.
 	CsvQuotingAll
+	// CsvQuotingNeeded adds quotes only where they are needed. This is the
+	// default.
 	CsvQuotingNeeded
+	// CsvQuotingNonNumeric puts the cells of all columns that are not numeric
+	// between quotes, except the nulls.
 	CsvQuotingNonNumeric
 )
 
@@ -257,6 +335,10 @@ func (w *CsvWriter) SetNaText(naText string) *CsvWriter {
 	return w
 }
 
+// SetDateTimeFormat sets the format of all times. Without it, a column uses its own format
+// (Times.SetTimeFormat) or the one of the context. When these are the default format, the
+// times are written in UTC and with their fraction of a second, so that no part of the
+// value is lost.
 func (w *CsvWriter) SetDateTimeFormat(dateTimeFormat string) *CsvWriter {
 	w.useParamDateTimeFormat = true
 	w.dateTimeFormat = dateTimeFormat
@@ -269,6 +351,8 @@ func (w *CsvWriter) SetEol(eol string) *CsvWriter {
 	return w
 }
 
+// SetQuote sets the text around a cell that needs quotes. With an empty text no cell gets
+// quotes, as with CsvQuotingNone.
 func (w *CsvWriter) SetQuote(quote string) *CsvWriter {
 	w.useParamQuote = true
 	w.quote = quote
@@ -290,7 +374,7 @@ func (w *CsvWriter) SetIoData(ioData *IoData) *CsvWriter {
 	return w
 }
 
-func (w *CsvWriter) Write() (err error) {
+func (w *CsvWriter) Write() error {
 	if w.ioData == nil {
 		return fmt.Errorf("CsvWriter: no ioData specified")
 	}
@@ -325,30 +409,7 @@ func (w *CsvWriter) Write() (err error) {
 		return fmt.Errorf("CsvWriter: invalid quoting type")
 	}
 
-	if w.path != "" {
-		// os.Create is exactly O_CREATE|O_WRONLY|O_TRUNC; see #22, which fixed
-		// the missing truncation here first.
-		file, openErr := os.Create(w.path)
-		if openErr != nil {
-			return openErr
-		}
-		defer func() {
-			// A close error can surface writes that the filesystem only
-			// completed at close time (network filesystems, delayed
-			// allocation), so it must not be discarded when the write itself
-			// reported success.
-			if cerr := file.Close(); err == nil {
-				err = cerr
-			}
-		}()
-		w.writer = file
-	}
-
-	if w.writer == nil {
-		return fmt.Errorf("CsvWriter: no writer specified")
-	}
-
-	return w.writeCsv()
+	return writeOutput("CsvWriter", w.path, w.writer, w.writeCsv)
 }
 
 // csvWriteBuf buffers CSV output and remembers the first write error.
@@ -391,18 +452,72 @@ func (b *csvWriteBuf) flush() error {
 	return b.w.Flush()
 }
 
-func (w *CsvWriter) writeCsv() error {
-	buf := newCsvWriteBuf(w.writer)
+// timeText returns the function that gives the text of a time in the column.
+func (w *CsvWriter) timeText(s series.Times) func(i int) string {
+	format := s.GetTimeFormat()
+	if w.useParamDateTimeFormat || format == enchanter.DATE_TIME_FORMAT {
+		format = w.dateTimeFormat // without the setting it is the one of the context
+	}
+
+	times := s.Times()
+	if format == enchanter.DATE_TIME_FORMAT && !w.useParamDateTimeFormat {
+		return func(i int) string { return times[i].UTC().Format(enchanter.DATE_TIME_FORMAT + ".999999999") }
+	}
+	return func(i int) string { return times[i].Format(format) }
+}
+
+func (w *CsvWriter) writeCsv(out io.Writer) error {
+	buf := newCsvWriteBuf(out)
+
+	// Text with one of these bytes in it cannot be read without quotes.
+	var special [256]bool
+	for _, b := range []byte(string(w.delimiter) + w.quote + w.eol + "\r\n") {
+		special[b] = true
+	}
+	needsQuotes := func(text string) bool {
+		for i := 0; i < len(text); i++ {
+			if special[text[i]] {
+				return true
+			}
+		}
+		// A row with a single empty cell would be an empty line, which readers
+		// skip.
+		return text == "" && len(w.ioData.Series) == 1
+	}
+
+	field := func(text string, quoted bool) {
+		if w.quoting != CsvQuotingNone && (quoted || needsQuotes(text)) {
+			text = w.quote + strings.ReplaceAll(text, w.quote, w.quote+w.quote) + w.quote
+		}
+		buf.writeString(text)
+	}
 
 	if w.header {
-		for i, meta := range w.ioData.SeriesMeta {
+		for i := range w.ioData.Series {
 			if i > 0 {
 				buf.writeRune(w.delimiter)
 			}
-			buf.writeString(meta.Name)
+			field(w.ioData.nameAt(i), false)
 		}
 
 		buf.writeString(w.eol)
+	}
+
+	// The columns whose cells get quotes even when they do not need them.
+	quoted := make([]bool, len(w.ioData.Series))
+	texts := make([]func(i int) string, len(w.ioData.Series))
+	for j, s := range w.ioData.Series {
+		texts[j] = s.GetAsString
+		if times, ok := s.(series.Times); ok {
+			texts[j] = w.timeText(times)
+		}
+
+		switch w.quoting {
+		case CsvQuotingAll:
+			quoted[j] = true
+		case CsvQuotingNonNumeric:
+			quoted[j] = s.Type() != meta.Float64Type && s.Type() != meta.Int64Type && s.Type() != meta.IntType
+		}
 	}
 
 	for i := 0; i < w.ioData.NRows(); i++ {
@@ -412,36 +527,9 @@ func (w *CsvWriter) writeCsv() error {
 			}
 
 			if s.IsNull(i) {
-				buf.writeString(w.naText)
+				field(w.naText, false)
 			} else {
-				switch w.quoting {
-				case CsvQuotingNone:
-					buf.writeString(s.GetAsString(i))
-
-				case CsvQuotingAll:
-					buf.writeString(w.quote + s.GetAsString(i) + w.quote)
-
-				case CsvQuotingNeeded:
-					str := s.GetAsString(i)
-					if strings.Contains(str, w.quote) {
-						str = strings.ReplaceAll(str, w.quote, w.quote+w.quote)
-						buf.writeString(w.quote + str + w.quote)
-					} else if strings.Contains(str, string(w.delimiter)) || strings.Contains(str, w.eol) {
-						buf.writeString(w.quote + str + w.quote)
-					} else {
-						buf.writeString(str)
-					}
-
-				case CsvQuotingNonNumeric:
-					if s.Type() == meta.Float64Type || s.Type() == meta.Int64Type || s.Type() == meta.IntType {
-						buf.writeString(s.GetAsString(i))
-					} else {
-						buf.writeString(w.quote + s.GetAsString(i) + w.quote)
-					}
-
-				default:
-					return fmt.Errorf("writeCsv: invalid quoting type")
-				}
+				field(texts[j](i), quoted[j])
 			}
 		}
 

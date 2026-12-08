@@ -116,11 +116,11 @@ func Test_IoAll(t *testing.T) {
 	numvar2 := series.NewSeriesFloat64([]float64{
 		1.2345e2,
 		6.5432e1,
-		1.2345e0,
+		1.2345000000000002, // the value in the XPT file
 		6.5432e-1,
 		1.2345e-2,
-		6.543e-3, // 6.5432e-3
-		1.23e-4,  // 1.2345e-4
+		6.5432e-3,
+		1.2345e-4,
 	}, nil, false, ctx)
 
 	if _series := iod.ByName("CHARVAR1"); _series == nil {

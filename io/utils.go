@@ -31,16 +31,15 @@ type SasFloat []byte
 
 var SpecialMissingValueRegex = regexp.MustCompile("^[A-Z_]\x00\x00\x00\x00\x00\x00\x00$")
 
-// Check if float is a SpecialMissingValue from an XPORT-format bytestring.
+// IsIbmSpecialMissingValue reports whether the number is a missing value with a label.
+// All missing values are NaNs. The last byte of a NaN has no meaning for a computer, so
+// it holds the label.
 func IsIbmSpecialMissingValue(ieee float64) bool {
-	ulong := math.Float64bits(ieee)
+	return math.IsNaN(ieee) && isMissingLabel(byte(math.Float64bits(ieee)))
+}
 
-	buff := make([]byte, 8)
-	binary.BigEndian.PutUint64(buff, ulong)
-	if ((buff[0] >= 'A' && buff[0] <= 'Z') || buff[0] == '_') && (ulong&0x00ffffffffffffff == 0) {
-		return true
-	}
-	return false
+func isMissingLabel(b byte) bool {
+	return b >= 'A' && b <= 'Z' || b == '_'
 }
 
 func NewSasFloat(b []byte) *SasFloat {
@@ -71,12 +70,13 @@ func (sf *SasFloat) ToIeee(byteOrder binary.ByteOrder) (float64, error) {
 	mantissa := ulong & 0x00ffffffffffffff
 
 	if mantissa == 0 {
-		if ibm[0] == 0 || ibm[0] == '\x80' {
+		first := byte(ulong >> 56)
+		if first == 0 || first == '\x80' {
 			return 0.0, nil
-		} else if ibm[0] == '.' {
+		} else if first == '.' {
 			return math.NaN(), nil
-		} else if (ibm[0] >= 'A' && ibm[0] <= 'Z') || ibm[0] == '_' {
-			return math.Float64frombits(ulong & 0xffff000000000000), nil
+		} else if isMissingLabel(first) {
+			return math.Float64frombits(0x7ff8000000000000 | uint64(first)), nil
 		} else {
 			return 0.0, fmt.Errorf("neither \"true\" zero nor NaN: %s", ibm)
 		}
@@ -136,8 +136,14 @@ func (sf *SasFloat) FromIeee(ieee float64, byteOrder binary.ByteOrder) error {
 	// alternative zero encodings to represent NaN. By default, a SAS missing
 	// value is encoded with an ASCII-encoded period (".") as the first byte.
 
+	buff := make([]byte, 8)
 	if math.IsNaN(ieee) {
-		*sf = SasFloat([]byte{'.', 0, 0, 0, 0, 0, 0, 0})
+		label := byte('.')
+		if IsIbmSpecialMissingValue(ieee) {
+			label = byte(math.Float64bits(ieee))
+		}
+		byteOrder.PutUint64(buff, uint64(label)<<56)
+		*sf = SasFloat(buff)
 		return nil
 	}
 
@@ -150,14 +156,6 @@ func (sf *SasFloat) FromIeee(ieee float64, byteOrder binary.ByteOrder) error {
 	sign := int64((ulong & (1 << 63)) >> 63)          // 1-bit     sign
 	exponent := int64((ulong&(0x7ff<<52))>>52) - 1023 // 11-bits   exponent
 	mantissa := int64(ulong & 0x000fffffffffffff)     // 52-bits   mantissa/significand
-
-	// Special Missing Values
-	buff := make([]byte, 8)
-	byteOrder.PutUint64(buff, ulong)
-	if ((buff[0] >= 'A' && buff[0] <= 'Z') || buff[0] == '_') && (ulong&0x00ffffffffffffff == 0) {
-		*sf = SasFloat([]byte{buff[0], 0, 0, 0, 0, 0, 0, 0})
-		return nil
-	}
 
 	if exponent > 248 {
 		return fmt.Errorf("cannot store magnitude more than ~ 16 ** 63 as IBM-format")
@@ -194,8 +192,6 @@ func (sf *SasFloat) FromIeee(ieee float64, byteOrder binary.ByteOrder) error {
 	sign <<= 63
 	exponent <<= 56
 
-	// We lose some precision, but who said floats were perfect?
-	buff = make([]byte, 8)
 	byteOrder.PutUint64(buff, uint64(sign|exponent|mantissa))
 	*sf = SasFloat(buff)
 

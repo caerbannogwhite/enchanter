@@ -7,7 +7,8 @@ import (
 	"github.com/caerbannogwhite/enchanter/series"
 )
 
-func TestGroupByIsLazyButJoinStillWorks(t *testing.T) {
+// GroupBy returns a grouped frame. Its source stays as it was and can be joined.
+func TestGroupBy_LeavesTheSourceAlone(t *testing.T) {
 	ctx := enchanter.NewContext()
 	a := NewDataFrame(ctx).
 		AddSeries("k", series.NewSeriesString([]string{"x", "y"}, nil, false, ctx)).
@@ -16,13 +17,8 @@ func TestGroupByIsLazyButJoinStillWorks(t *testing.T) {
 		AddSeries("k", series.NewSeriesString([]string{"y", "z"}, nil, false, ctx)).
 		AddSeries("vb", series.NewSeriesInt64([]int64{3, 4}, nil, false, ctx))
 
-	// GroupBy no longer eagerly builds partitions
-	g := a.GroupBy("k")
-	if !g.isGrouped {
-		t.Fatalf("expected isGrouped")
-	}
-	if g.partitions != nil {
-		t.Fatalf("GroupBy should be lazy: partitions must be nil until materialized")
+	if g := a.GroupBy("k"); !g.IsGrouped() || a.IsGrouped() {
+		t.Fatalf("expected a grouped result and a source without groups")
 	}
 
 	// Join still produces the inner match on k=y

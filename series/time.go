@@ -2,12 +2,14 @@ package series
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
 	"github.com/apache/arrow-go/v18/arrow"
 	"github.com/caerbannogwhite/enchanter"
 	"github.com/caerbannogwhite/enchanter/meta"
+	"github.com/caerbannogwhite/enchanter/utils"
 )
 
 // Times represents a datetime series.
@@ -16,6 +18,7 @@ type Times struct {
 	sorted     enchanter.SeriesSortOrder
 	data       []time.Time
 	nullMask   []uint8
+	tail       *utils.Tail // guards the room behind data and nullMask
 	partition  *SeriesTimePartition
 	ctx        *enchanter.Context
 	timeFormat string
@@ -28,12 +31,20 @@ func (s Times) ArrowArray() arrow.Array {
 	return buildArrowTimestamp(s.ctx.Allocator, s.data, s.isNullable, s.nullMask)
 }
 
-// Get the time format of the series.
+// GetTimeFormat returns the format the elements are printed with. A series
+// without a format of its own uses the one of the context.
 func (s Times) GetTimeFormat() string {
-	return s.timeFormat
+	switch {
+	case s.timeFormat != "":
+		return s.timeFormat
+	case s.ctx == nil:
+		return enchanter.DATE_TIME_FORMAT
+	}
+	return s.ctx.GetDateTimeFormat()
 }
 
-// Set the time format of the series.
+// SetTimeFormat returns the series with another format to print the elements
+// with. Operations on the result keep the format.
 func (s Times) SetTimeFormat(format string) Series {
 	s.timeFormat = format
 	return s
@@ -44,7 +55,7 @@ func (s Times) GetAsString(i int) string {
 	if s.isNullable && s.nullMask[i>>3]&(1<<uint(i%8)) != 0 {
 		return enchanter.NA_TEXT
 	}
-	return s.data[i].Format(s.timeFormat)
+	return s.data[i].Format(s.GetTimeFormat())
 }
 
 // Set the element at index i. The value v must be of type time.Time or NullableTime.
@@ -53,10 +64,12 @@ func (s Times) Set(i int, v any) Series {
 		return Errors{"Times.Set: cannot set values on a grouped Series"}
 	}
 
+	null := false
 	switch v := v.(type) {
 	case nil:
 		s = s.MakeNullable().(Times)
-		s.nullMask[i>>3] |= 1 << uint(i%8)
+		_ = s.data[i] // a wrong index panics, as it does for a value
+		null = true
 
 	case time.Time:
 		s.data[i] = v
@@ -67,13 +80,14 @@ func (s Times) Set(i int, v any) Series {
 			s.data[i] = v.Value
 		} else {
 			s.data[i] = time.Time{}
-			s.nullMask[i/8] |= 1 << uint(i%8)
+			null = true
 		}
 
 	default:
 		return Errors{fmt.Sprintf("Times.Set: invalid type %T", v)}
 	}
 
+	markNull(s.nullMask, i, null)
 	s.sorted = enchanter.SORTED_NONE
 	return s
 }
@@ -82,7 +96,7 @@ func (s Times) Set(i int, v any) Series {
 
 // Return the underlying data as a slice of time.Time.
 func (s Times) Times() []time.Time {
-	return s.data
+	return slices.Clip(s.data)
 }
 
 // Return the underlying data as a slice of NullableTime.
@@ -96,18 +110,19 @@ func (s Times) DataAsNullable() any {
 
 // Return the underlying data as a slice of strings.
 func (s Times) DataAsString() []string {
+	format := s.GetTimeFormat()
 	data := make([]string, len(s.data))
 	if s.isNullable {
 		for i, v := range s.data {
 			if s.IsNull(i) {
 				data[i] = enchanter.NA_TEXT
 			} else {
-				data[i] = v.Format(s.timeFormat)
+				data[i] = v.Format(format)
 			}
 		}
 	} else {
 		for i, v := range s.data {
-			data[i] = v.Format(s.timeFormat)
+			data[i] = v.Format(format)
 		}
 	}
 	return data
@@ -120,89 +135,78 @@ func (s Times) Cast(t meta.BaseType) Series {
 		return Errors{fmt.Sprintf("Times.Cast: cannot cast to %s", t.String())}
 
 	case meta.IntType:
-		data := make([]int, len(s.data))
-		for i, v := range s.data {
-			data[i] = int(v.UnixNano())
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, s.sorted, timeToInt)
 		return Ints{
-			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.Int64Type:
-		data := make([]int64, len(s.data))
-		for i, v := range s.data {
-			data[i] = v.UnixNano()
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, s.sorted, timeToInt64)
 		return Int64s{
-			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.Float64Type:
-		data := make([]float64, len(s.data))
-		for i, v := range s.data {
-			data[i] = float64(v.UnixNano())
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, s.sorted, timeToFloat)
 		return Float64s{
-			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.StringType:
+		if s.ctx == nil && len(s.data) > 0 {
+			return Errors{"Times.Cast: a text needs a series with a context"}
+		}
+		format := s.GetTimeFormat()
 		data := make([]*string, len(s.data))
 		if s.isNullable {
 			for i, v := range s.data {
 				if s.IsNull(i) {
 					data[i] = s.ctx.StringPool.Put(enchanter.NA_TEXT)
 				} else {
-					data[i] = s.ctx.StringPool.Put(v.Format(s.timeFormat))
+					data[i] = s.ctx.StringPool.Put(v.Format(format))
 				}
 			}
 		} else {
 			for i, v := range s.data {
-				data[i] = s.ctx.StringPool.Put(v.Format(s.timeFormat))
+				data[i] = s.ctx.StringPool.Put(v.Format(format))
 			}
 		}
 
+		// The text is not in the order of the values.
 		return Strings{
 			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			sorted:     enchanter.SORTED_NONE,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   copyMask(s.nullMask),
 			partition:  nil,
 			ctx:        s.ctx,
 		}
 
 	case meta.TimeType:
-		return s
+		return s.Copy()
 
 	case meta.DurationType:
-		data := make([]time.Duration, len(s.data))
-		for i, v := range s.data {
-			data[i] = v.Sub(time.Time{})
-		}
-
+		data, isNullable, nullMask, sorted := castElements(s.data, s.isNullable, s.nullMask, s.sorted, timeToDuration)
 		return Durations{
-			isNullable: s.isNullable,
-			sorted:     s.sorted,
+			isNullable: isNullable,
+			sorted:     sorted,
 			data:       data,
-			nullMask:   s.nullMask,
+			nullMask:   nullMask,
 			partition:  nil,
 			ctx:        s.ctx,
 		}
@@ -261,49 +265,13 @@ func (s Times) Group() Series {
 }
 
 func (s Times) GroupBy(partition SeriesPartition) Series {
-	// collect all keys
-	otherIndeces := partition.GetMap()
-	keys := make([]int64, len(otherIndeces))
-	i := 0
-	for k := range otherIndeces {
-		keys[i] = k
-		i++
+	if partition == nil {
+		return s
 	}
 
-	// Define the worker callback
-	worker := func(threadNum, start, end int, map_ map[int64][]int) {
-		var newHash int64
-		for _, h := range keys[start:end] { // keys is defined outside the function
-			for _, index := range otherIndeces[h] { // otherIndeces is defined outside the function
-				newHash = s.data[index].UnixNano() + enchanter.HASH_MAGIC_NUMBER + (h << 13) + (h >> 4)
-				map_[newHash] = append(map_[newHash], index)
-			}
-		}
+	s.partition = &SeriesTimePartition{
+		partition: splitGroups(partition.GetMap(), s.IsNull, func(i int) int64 { return s.data[i].UnixNano() }),
 	}
-
-	// Define the worker callback for nulls
-	workerNulls := func(threadNum, start, end int, map_ map[int64][]int, nulls *[]int) {
-		var newHash int64
-		for _, h := range keys[start:end] { // keys is defined outside the function
-			for _, index := range otherIndeces[h] { // otherIndeces is defined outside the function
-				if s.IsNull(index) {
-					newHash = enchanter.HASH_MAGIC_NUMBER_NULL + (h << 13) + (h >> 4)
-				} else {
-					newHash = s.data[index].UnixNano() + enchanter.HASH_MAGIC_NUMBER + (h << 13) + (h >> 4)
-				}
-				map_[newHash] = append(map_[newHash], index)
-			}
-		}
-	}
-
-	newPartition := SeriesTimePartition{
-		partition: seriesGroupBy(
-			enchanter.THREADS_NUMBER, enchanter.MINIMUM_PARALLEL_SIZE_1, len(keys), s.HasNull(),
-			worker, workerNulls),
-	}
-
-	s.partition = &newPartition
-
 	return s
 }
 
@@ -331,7 +299,8 @@ func (s Times) Equal(i, j int) bool {
 		}
 	}
 
-	return s.data[i] == s.data[j]
+	// Not ==, which also compares the locations.
+	return s.data[i].Equal(s.data[j])
 }
 
 func (s Times) Swap(i, j int) {
@@ -352,18 +321,21 @@ func (s Times) Swap(i, j int) {
 	s.data[i], s.data[j] = s.data[j], s.data[i]
 }
 
+// Sort returns a new series with the elements in ascending order, nulls last.
 func (s Times) Sort() Series {
-	if s.sorted != enchanter.SORTED_ASC {
-		sort.Sort(s)
-		s.sorted = enchanter.SORTED_ASC
-	}
+	s = s.Copy().(Times)
+	s.partition = nil
+	sort.Sort(s)
+	s.sorted = enchanter.SORTED_ASC
 	return s
 }
 
+// SortRev returns a new series with the elements in descending order, nulls
+// first.
 func (s Times) SortRev() Series {
-	if s.sorted != enchanter.SORTED_DESC {
-		sort.Sort(sort.Reverse(s))
-		s.sorted = enchanter.SORTED_DESC
-	}
+	s = s.Copy().(Times)
+	s.partition = nil
+	sort.Sort(sort.Reverse(s))
+	s.sorted = enchanter.SORTED_DESC
 	return s
 }

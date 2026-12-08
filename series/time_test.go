@@ -154,7 +154,10 @@ func Test_SeriesTime_Cast(t *testing.T) {
 
 	// Cast to int.
 	resInt := s.Cast(meta.IntType).(Ints)
-	expectedInt := []int{1577836800000000000, 1577923200000000000, 1578009600000000000, 1578096000000000000, 1578182400000000000, 1578268800000000000, 1578355200000000000, 1578441600000000000, 1578528000000000000, 1578614400000000000}
+	expectedInt := make([]int, len(data))
+	for i, v := range data {
+		expectedInt[i] = int(v.UnixNano())
+	}
 
 	if !utils.CheckEqSliceInt(resInt.Data().([]int), expectedInt, nil, "") {
 		t.Errorf("Times.Cast: expected %v, got %v", expectedInt, resInt.Data())
@@ -474,18 +477,94 @@ func Test_SeriesTime_Ne(t *testing.T) {
 	}
 }
 
-func Test_SeriesTime_Lt(t *testing.T) {
-	// TODO: implement
+// A copy prints like its source.
+func Test_SeriesTime_CopyKeepsTheFormat(t *testing.T) {
+	s := NewSeriesTime([]time.Time{time.Date(2020, 3, 1, 0, 0, 0, 0, time.UTC)}, nil, true, ctx).
+		SetTimeFormat("02/01/2006")
+	if want, got := "01/03/2020", s.Copy().GetAsString(0); got != want {
+		t.Errorf("expected %q, got %q", want, got)
+	}
 }
 
-func Test_SeriesTime_Le(t *testing.T) {
-	// TODO: implement
+// A time series that comes out of an operation prints its elements. It uses
+// the format of the time series it was made from, or the format of the context
+// when there is none.
+func Test_SeriesTime_ResultsHaveAFormat(t *testing.T) {
+	day := time.Date(2020, 1, 30, 10, 20, 30, 0, time.UTC)
+	seconds := day.Unix()
+	times := NewSeriesTime([]time.Time{day, day}, nil, true, ctx)
+	french := times.SetTimeFormat("02/01/2006").(Times)
+	hours := NewSeriesDuration([]time.Duration{time.Hour, time.Hour}, nil, true, ctx)
+	toTime := func(any) any { return day }
+	toNullableTime := func(any, bool) (any, bool) { return day, false }
+
+	for _, c := range []struct {
+		name string
+		s    Series
+		want string
+	}{
+		{"Times.Add", times.Add(hours), "2020-01-30 11:20:30"},
+		{"Times.Sub", times.Sub(hours), "2020-01-30 09:20:30"},
+		{"Durations.Add", hours.Add(times), "2020-01-30 11:20:30"},
+		{"Times.Coalesce", times.Coalesce(times), "2020-01-30 10:20:30"},
+		{"Times.Coalesce with NAs", times.Coalesce(NewSeriesNA(2, ctx)), "2020-01-30 10:20:30"},
+		{"NAs.Coalesce", NewSeriesNA(2, ctx).Coalesce(day), "2020-01-30 10:20:30"},
+		{"Int64s.Map", NewSeriesInt64([]int64{1, 2}, nil, true, ctx).Map(toTime), "2020-01-30 10:20:30"},
+		{"Int64s.MapNull", NewSeriesInt64([]int64{1, 2}, nil, true, ctx).MakeNullable().MapNull(toNullableTime), "2020-01-30 10:20:30"},
+		{"Strings.ParseTime", NewSeriesString([]string{"30/01/2020", "30/01/2020"}, nil, true, ctx).ParseTime("02/01/2006"), "2020-01-30 00:00:00"},
+		{"NAs.Append", NewSeriesNA(1, ctx).Append(day).Filter([]int{1}), "2020-01-30 10:20:30"},
+
+		{"Times.Add, own format", french.Add(hours), "30/01/2020"},
+		{"Times.Sub, own format", french.Sub(hours), "30/01/2020"},
+		{"Durations.Add, own format", hours.Add(french), "30/01/2020"},
+		{"Times.Coalesce, own format", french.Coalesce(times), "30/01/2020"},
+		{"Times.Coalesce with NAs, own format", french.Coalesce(NewSeriesNA(2, ctx)), "30/01/2020"},
+		{"Times.Map, own format", french.Map(toTime), "30/01/2020"},
+		{"Times.MapNull, own format", french.MakeNullable().MapNull(toNullableTime), "30/01/2020"},
+		{"Times.Append, own format", french.Append(day), "30/01/2020"},
+		{"Times.TakeIndices, own format", french.TakeIndices([]int{1}), "30/01/2020"},
+		{"Times.Sort, own format", french.Sort(), "30/01/2020"},
+	} {
+		if c.s.Err() != nil {
+			t.Errorf("%s: %v", c.name, c.s.Err())
+			continue
+		}
+		if got := c.s.GetAsString(0); got != c.want {
+			t.Errorf("%s: GetAsString: expected %q, got %q", c.name, c.want, got)
+		}
+		if got := c.s.DataAsString()[0]; got != c.want {
+			t.Errorf("%s: DataAsString: expected %q, got %q", c.name, c.want, got)
+		}
+		if got := c.s.Cast(meta.StringType).Get(0); got != c.want {
+			t.Errorf("%s: Cast to string: expected %q, got %q", c.name, c.want, got)
+		}
+	}
+
+	// The numeric casts do not use seconds, so only check that there is a text.
+	for name, s := range map[string]Series{
+		"Ints.Cast":     NewSeriesInt([]int{int(seconds)}, nil, true, ctx).Cast(meta.TimeType),
+		"Int64s.Cast":   NewSeriesInt64([]int64{seconds}, nil, true, ctx).Cast(meta.TimeType),
+		"Float64s.Cast": NewSeriesFloat64([]float64{float64(seconds)}, nil, true, ctx).Cast(meta.TimeType),
+	} {
+		if s.Err() != nil || s.GetAsString(0) != s.Get(0).(time.Time).Format(enchanter.DATE_TIME_FORMAT) {
+			t.Errorf("%s: expected the text of %v, got %q, error %v", name, s.Get(0), s.GetAsString(0), s.Err())
+		}
+	}
 }
 
-func Test_SeriesTime_Gt(t *testing.T) {
-	// TODO: implement
-}
-
-func Test_SeriesTime_Ge(t *testing.T) {
-	// TODO: implement
+// Without a format and without a context, times are printed with the usual format. This was a
+// crash, also for an empty series.
+func Test_SeriesTime_FormatWithoutContext(t *testing.T) {
+	if got := (Times{}).GetTimeFormat(); got != enchanter.DATE_TIME_FORMAT {
+		t.Errorf("the format: expected %q, got %q", enchanter.DATE_TIME_FORMAT, got)
+	}
+	if got := (Times{}).Cast(meta.StringType); got.Err() != nil || got.Type() != meta.StringType || got.Len() != 0 {
+		t.Errorf("no times as texts: got %v, %v", got, got.Err())
+	}
+	at := time.Date(2020, 1, 31, 10, 20, 30, 0, time.UTC)
+	for what, s := range map[string]Series{"Times": Times{}.Append(at), "NAs": NAs{}.Append(at), "Int64s": Int64s{}.Append(at.UnixNano()).Cast(meta.TimeType)} {
+		if got := s.DataAsString(); len(got) != 1 || got[0] != "2020-01-31 10:20:30" || s.GetAsString(0) != got[0] {
+			t.Errorf("a time from %s: expected 2020-01-31 10:20:30, got %v", what, got)
+		}
+	}
 }

@@ -234,12 +234,16 @@ func generateOperation(info BuildInfo) []ast.Stmt {
 
 	switch resSeriesType {
 
-	// NA: the only parameter is the size of the result series
+	// NA: the only parameters are the size of the result series and the context
 	case "NAs":
 		params = []ast.Expr{
 			&ast.KeyValueExpr{
 				Key:   &ast.Ident{Name: "size"},
 				Value: &ast.Ident{Name: RESULT_SIZE_VAR_NAME},
+			},
+			&ast.KeyValueExpr{
+				Key:   &ast.Ident{Name: "ctx"},
+				Value: &ast.Ident{Name: fmt.Sprintf("%s.ctx", info.Op1VarName)},
 			},
 		}
 
@@ -266,6 +270,18 @@ func generateOperation(info BuildInfo) []ast.Stmt {
 			Key:   &ast.Ident{Name: "ctx"},
 			Value: &ast.Ident{Name: fmt.Sprintf("%s.ctx", info.Op1VarName)},
 		})
+
+		// Times are printed in the format of the operand they come from
+		if resSeriesType == "Times" {
+			operand := info.Op1VarName
+			if info.Op1SeriesType != "Times" {
+				operand = info.Op2VarName
+			}
+			params = append(params, &ast.KeyValueExpr{
+				Key:   &ast.Ident{Name: "timeFormat"},
+				Value: &ast.Ident{Name: fmt.Sprintf("%s.timeFormat", operand)},
+			})
+		}
 	}
 
 	statements = append(statements, &ast.ReturnStmt{
@@ -357,6 +373,19 @@ func generateSwitchType(
 		},
 	}
 
+	// Generate the check for an error, which has no context
+	errorCheck := &ast.IfStmt{
+		Init: &ast.AssignStmt{
+			Lhs: []ast.Expr{ast.NewIdent("err, ok")},
+			Tok: token.DEFINE,
+			Rhs: []ast.Expr{ast.NewIdent("otherSeries.(Errors)")},
+		},
+		Cond: &ast.Ident{Name: "ok"},
+		Body: &ast.BlockStmt{
+			List: []ast.Stmt{&ast.ReturnStmt{Results: []ast.Expr{ast.NewIdent("err")}}},
+		},
+	}
+
 	// Generate the context check
 	contextCheck := &ast.IfStmt{
 		Cond: &ast.BinaryExpr{
@@ -410,7 +439,7 @@ func generateSwitchType(
 		Body: []ast.Stmt{defaultReturn},
 	})
 
-	return []ast.Stmt{otherSeriesDefiniton, typeCheck, contextCheck, bigSwitch}
+	return []ast.Stmt{otherSeriesDefiniton, typeCheck, errorCheck, contextCheck, bigSwitch}
 }
 
 func computeResSeriesType(opCode meta.OPCODE, op1, op2 meta.BaseType) string {

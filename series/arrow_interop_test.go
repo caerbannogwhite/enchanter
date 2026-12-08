@@ -1,6 +1,9 @@
 package series
 
 import (
+	"fmt"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,5 +222,105 @@ func TestArrowArrayToSeriesRoundTrip(t *testing.T) {
 	f := s.(Float64s)
 	if f.data[0] != 1.1 || f.data[1] != 2.2 || f.data[2] != 3.3 {
 		t.Errorf("round-trip values mismatch: %v", f.data)
+	}
+}
+
+// A number that does not fit in the type of the series is an error. It became another
+// number, such as -1 for the largest uint64.
+func TestArrowArrayToSeries_NumbersThatDoNotFit(t *testing.T) {
+	ctx := enchanter.NewContext()
+
+	// The array has null, 1, v and null. The values below the nulls do not matter.
+	uints := func(v uint64) arrow.Array {
+		b := array.NewUint64Builder(memory.DefaultAllocator)
+		defer b.Release()
+		b.AppendValues([]uint64{math.MaxUint64, 1, v, math.MaxUint64}, []bool{false, true, true, false})
+		return b.NewArray()
+	}
+	durations := func(unit arrow.TimeUnit, v arrow.Duration) arrow.Array {
+		b := array.NewDurationBuilder(memory.DefaultAllocator, &arrow.DurationType{Unit: unit})
+		defer b.Release()
+		b.AppendValues([]arrow.Duration{math.MaxInt64, 1, v, math.MinInt64}, []bool{false, true, true, false})
+		return b.NewArray()
+	}
+
+	for _, c := range []struct {
+		arr  arrow.Array
+		want any // a string for a part of the error
+	}{
+		{uints(math.MaxInt64), int64(math.MaxInt64)},
+		{uints(math.MaxInt64 + 1), "9223372036854775808"},
+		{uints(math.MaxUint64), "18446744073709551615"},
+
+		{durations(arrow.Second, 9223372036), 9223372036 * time.Second},
+		{durations(arrow.Second, -9223372036), -9223372036 * time.Second},
+		{durations(arrow.Second, 9223372037), "9223372037"},
+		{durations(arrow.Second, -9223372037), "-9223372037"},
+		{durations(arrow.Second, 200_000*24*60*60), "17280000000"}, // 200,000 days
+		{durations(arrow.Second, math.MinInt64), "-9223372036854775808"},
+		{durations(arrow.Millisecond, 9223372036854), 9223372036854 * time.Millisecond},
+		{durations(arrow.Millisecond, 9223372036855), "9223372036855"},
+		{durations(arrow.Microsecond, 9223372036854775), 9223372036854775 * time.Microsecond},
+		{durations(arrow.Microsecond, 9223372036854776), "9223372036854776"},
+		{durations(arrow.Nanosecond, math.MaxInt64), time.Duration(math.MaxInt64)},
+		{durations(arrow.Nanosecond, math.MinInt64), time.Duration(math.MinInt64)},
+	} {
+		s := ArrowArrayToSeries(c.arr, ctx)
+		if part, ok := c.want.(string); ok {
+			if s.Err() == nil {
+				t.Errorf("%v: expected an error, got %v", c.arr, s.Get(2))
+			} else if !strings.Contains(s.Err().Error(), part) {
+				t.Errorf("%v: expected %s in the error, got %v", c.arr, part, s.Err())
+			}
+		} else if s.Err() != nil {
+			t.Errorf("%v: %v", c.arr, s.Err())
+		} else if s.Get(2) != c.want || !s.IsNull(0) || s.IsNull(1) || !s.IsNull(3) {
+			t.Errorf("%v: expected %v, got %v", c.arr, c.want, s.DataAsString())
+		}
+		c.arr.Release()
+	}
+}
+
+// overwriting is an allocator that writes over the memory it gets back, as other users of
+// the memory do.
+type overwriting struct{ memory.Allocator }
+
+func (a overwriting) Free(b []byte) {
+	for i := range b {
+		b[i] = '#'
+	}
+	a.Allocator.Free(b)
+}
+
+// A series does not depend on the memory of the Arrow array that it was made from. The
+// texts did, and changed when the array was released.
+func TestArrowArrayToSeries_AfterRelease(t *testing.T) {
+	pool := overwriting{memory.NewGoAllocator()}
+	stringBuilder, largeBuilder := array.NewStringBuilder(pool), array.NewLargeStringBuilder(pool)
+	for _, b := range []interface {
+		array.Builder
+		Append(string)
+	}{stringBuilder, largeBuilder} {
+		b.Append("alpha")
+		b.AppendNull()
+		b.Append("beta")
+	}
+	intBuilder := array.NewInt64Builder(pool)
+	intBuilder.AppendValues([]int64{1, 2, 3}, []bool{true, false, true})
+
+	for want, builders := range map[string][]array.Builder{"[alpha Na beta]": {stringBuilder, largeBuilder}, "[1 Na 3]": {intBuilder}} {
+		for _, b := range builders {
+			ctx := enchanter.NewContext() // the texts must not be in the pool yet
+			arr := b.NewArray()
+			s := ArrowArrayToSeries(arr, ctx)
+			arr.Release()
+			b.Release()
+			if got := fmt.Sprint(s.DataAsString()); got != want {
+				t.Errorf("%v: expected %s after the release, got %s", b.Type(), want, got)
+			}
+			if want[1] == 'a' && fmt.Sprint(s.Eq("alpha").(Bools).Bools()) != "[true false false]" {
+				t.Errorf("%v: the text is not found after the release", b.Type())
+			}
+		}
 	}
 }

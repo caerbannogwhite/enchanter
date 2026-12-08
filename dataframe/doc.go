@@ -7,11 +7,12 @@
 // Select, Filter, GroupBy + Agg, Join (inner, left, right, outer), OrderBy,
 // Slice and TakeIndices. Operations never mutate their receiver; each call
 // returns a new DataFrame value, and errors travel with the frame (check
-// Err at the end of a chain).
+// Err at the end of a chain). Several goroutines can use the same frames at the
+// same time.
 //
-//	df := dataframe.ReadCsv(ctx).
-//		SetPath("people.csv").Read().
-//		Filter(df.Col("age").Gt(int64(30))).
+//	people := dataframe.ReadCsv(ctx).SetPath("people.csv").Read()
+//	df := people.
+//		Filter(people.Col("age").Gt(int64(30))).
 //		GroupBy("city").
 //		Agg(dataframe.Count()).
 //		Run()

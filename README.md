@@ -62,11 +62,11 @@ Megan,26,55.0,F,IT,3`
 // ╭────────────┬──────────┬─────────────┬──────────────┬───────╮
 // │ department │ min(age) │ max(weight) │ mean(junior) │ n     │
 // ├────────────┼──────────┼─────────────┼──────────────┼───────┤
-// │ String     │ Float64  │ Float64     │ Float64      │ Int64 │
+// │ String     │ Int64    │ Float64     │ Float64      │ Int64 │
 // ├────────────┼──────────┼─────────────┼──────────────┼───────┤
-// │ HR         │    29.00 │       90.00 │       0.5000 │ 2.000 │
-// │ IT         │    25.00 │       85.00 │       0.2000 │ 5.000 │
-// │ Business   │    27.00 │       65.00 │       0.5000 │ 2.000 │
+// │ Business   │       27 │       65.00 │       0.5000 │     2 │
+// │ HR         │       29 │       90.00 │       0.5000 │     2 │
+// │ IT         │       25 │       85.00 │       0.2000 │     5 │
 // ╰────────────┴──────────┴─────────────┴──────────────┴───────╯
 ```
 
@@ -78,13 +78,13 @@ documentation on [pkg.go.dev](https://pkg.go.dev/github.com/caerbannogwhite/ench
 | Format              | Read | Write | Notes                                    |
 | ------------------- | :--: | :---: | ---------------------------------------- |
 | CSV                 |  ✅  |  ✅   | delimiter, header, type guessing         |
-| Parquet             |  ✅  |  ✅   | via Apache Arrow; types + nulls preserved |
+| Parquet             |  ✅  |  ✅   | via Apache Arrow; keeps types and nulls   |
 | Arrow IPC (Feather) |  ✅  |  ✅   |                                          |
-| XPT (SAS transport) |  ✅  |  ✅   | versions 5–9                             |
+| XPT (SAS transport) |  ✅  |  ✅   | reads versions 5–9, writes version 5     |
 | XLSX                |  ✅  |  ✅   |                                          |
-| JSON                |  ✅  |  ✅   | record-oriented                          |
-| HTML                |  ✅  |  ✅   | tables                                   |
-| Markdown            |  ✅  |  ✅   | tables                                   |
+| JSON                |  ✅  |  ✅   | one object per column: `{"id": {"0": 1}}` |
+| HTML                |  —   |  ✅   | tables                                   |
+| Markdown            |  —   |  ✅   | tables                                   |
 | SAS7BDAT            |  ✅  |   —   | read-only, via kshedden/datareader        |
 
 All readers and writers share the same builder style:
@@ -99,6 +99,19 @@ df2 := dataframe.ReadParquet(ctx).
 ```
 
 See [examples/parquet](examples/parquet/main.go) for a runnable version.
+
+CSV and XLSX files do not name the types of their columns. The first 1000 rows
+decide them, and a later cell of another type is an error that names the line.
+The documentation of `io.CsvReader` has the rules. `SetSchema` sets the types
+instead. With `SetNullValues(true)`, empty cells and texts such as `NA` are nulls
+in columns of numbers, bools and times.
+
+In a JSON file, `1` is a whole number and `1.0` a float. A column of whole numbers
+is read as `Int64`. `SetSchema` sets the types here too. It is the way to read times
+and durations, which are text in the file.
+
+A writer returns an error for data that its format cannot hold, such as a
+duration in a Parquet file. A file that exists is not changed then.
 
 ### Apache Arrow interop
 
@@ -118,8 +131,15 @@ Conversion notes:
 - Enchanter null masks map onto Arrow validity bitmaps in both directions.
 - `series.ArrowArrayToSeries` accepts more Arrow types than Enchanter has
   series types (all integer widths, Float32, Date32/64, every timestamp
-  unit, LargeString, ...) and funnels them onto the native types: integers
-  normalize to int64, timestamps to nanoseconds.
+  unit, LargeString, ...) and converts them to these: int8, int16, int32, uint8
+  and uint16 become `Ints`, all other integers `Int64s`, and timestamps
+  `time.Time` in UTC. A number that does not fit, such as a uint64 above the
+  largest int64, is an error.
+- `Ints` become int64, so they come back as `Int64s`.
+- A time column becomes a timestamp in nanoseconds without a time zone. Dates
+  before 1677 and after 2262 do not fit in nanoseconds. A column with such a
+  date becomes a timestamp in microseconds, and all its times lose the digits
+  after the microsecond.
 - Conversions are materialized copies — no reference to the source Arrow
   memory is retained, so you may release inputs immediately.
 - Releasing values returned to you is optional under GC-backed allocators
@@ -149,19 +169,32 @@ Not implemented (would be added on demand): narrower integers (`Int8/16/32`),
 `Exp`, `Neg`), comparison (`Eq`, `Ne`, `Lt`, `Le`, `Gt`, `Ge`), and boolean
 (`And`, `Or`, `Not`) operators, plus `Coalesce` (fill nulls from another
 series or a scalar), `Filter` (by a `[]bool` / `[]int` or a `Bools` / `Ints`
-series), null-aware `Group` / `SubGroup` and `Sort` / `SortRev`, and `Map`,
+series), null-aware `Group` / `GroupBy` and `Sort` / `SortRev`, and `Map`,
 `Slice`, `TakeIndices`, `Cast`, `Append`.
 
 Operators propagate NA: an operation with an NA operand yields NA, so
 `x + NA` is NA, as in SQL. `Coalesce` is the deliberate exception, since it
 exists to replace nulls.
 
+`Add`, `Sub` and `Mul` of whole numbers return whole numbers. A result that does
+not fit wraps around, as in Go. Cast to `Float64` first when a result can be that
+large.
+
+An operation returns a new series or frame. It does not change its operands,
+and later changes to the result do not show in them. A few methods work in
+place or share storage. The documentation of `series.Series` lists them.
+
+Several goroutines can use the same `Context`, series and frames at the same
+time. Do not change a setting of the `Context` while other goroutines use it. Do
+not change a series in place while they use it or a series that shares elements
+with it.
+
 **DataFrame**
 
 | Operation            | Status | Notes                                    |
 | -------------------- | :----: | ---------------------------------------- |
 | Select               |   ✅   | exact names; `SelectMatching` for regex  |
-| Filter               |   ✅   | by a `Bools` series                      |
+| Filter               |   ✅   | by a `Bools` series or a `[]bool`        |
 | GroupBy + Agg        |   ✅   | null-aware group keys                    |
 | Join                 |   ✅   | inner / left / right / outer, null-aware |
 | OrderBy              |   ✅   | multi-key, ascending / descending        |
@@ -174,6 +207,14 @@ exists to replace nulls.
 does not exist is an error rather than a silently missing column. Pattern
 selection lives in `SelectMatching`, which takes regular expressions matched
 unanchored — so `SelectMatching("Car")` also selects `CarOrigin`.
+
+`Filter` keeps the rows where the mask is true. A null in the mask drops the
+row, as in SQL: `df.Filter(df.Col("age").Lt(18))` leaves out the rows without
+an age.
+
+`OrderBy` keeps the order of rows that are equal in every key. Ascending order
+puts the values first, then NaN, then the nulls. Descending order is the
+reverse.
 
 `Join` output row order is part of the contract: rows follow the left frame's
 row order (a right join follows the right frame), a row with several matches
@@ -188,8 +229,10 @@ three deliberate behaviors:
 - Null values (NAs) are **skipped by default**; `RemoveNAs(false)` makes
   NAs **propagate** — a single NA in a group's value column makes that
   group's result NA for every aggregate (holistic and reducible alike),
-  surfaced as `NaN` for the numeric aggregates and as null for `Any`/`All`.
-- `Any` / `All` return a `Bools` column, not `Float64s`.
+  surfaced as `NaN` in a `Float64` result and as null in the others.
+- `Sum`, `Min` and `Max` of an `Int64` or `Int` column have the type of the
+  column, and a sum that does not fit is an error. `Count` is `Int64`, `Any` and
+  `All` are `Bool`, and everything else is `Float64`.
 
 Std/Variance take a `WithDDoF` option (default population, `ddof=0`);
 Median/Quantile take a `WithInterpolation` option.
@@ -262,7 +305,8 @@ items moved to 0.6.0.
       `Err() error`; the `Get` accessor prefix is dropped (`Context`,
       `Partition`, `NullMask`, `ColIndex`); `IsSorted` becomes `SortOrder`;
       the sort internals (`Less`, `Equal`, `Swap`) leave the `Series`
-      interface; `Not` works on every series type; the join constants are
+      interface; every series type has `Not`, which is an error for types
+      other than bools; the join constants are
       `JoinInner` / `JoinLeft` / `JoinRight` / `JoinOuter` on `JoinType`;
       the undocumented variadic `Take` is replaced by `Slice(start, end)`
       and `TakeIndices(indices)`; the column accessors are `Col`, `ColAt`,
