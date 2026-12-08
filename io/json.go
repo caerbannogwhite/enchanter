@@ -8,6 +8,8 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/caerbannogwhite/enchanter"
@@ -16,8 +18,11 @@ import (
 )
 
 // JsonReader reads the format that JsonWriter writes: an object for each
-// column, with the row numbers as keys. All numbers are read as float64, and
-// times and durations as text.
+// column, with the row numbers as keys. Times and durations are read as text.
+//
+// A column of whole numbers is read as Int64. It is Float64 as soon as a number has
+// a decimal point or an exponent, as in 1.0 and 1e3. When all numbers are whole and
+// one does not fit in an int64, the column is read as text, as in CSV files.
 //
 // The keys of the rows can be any text. The rows keep the order of the file. All
 // columns must have the same keys in the same order.
@@ -95,6 +100,7 @@ func (r *JsonReader) Read() *IoData {
 func readJson(reader io.Reader, schema *meta.Schema, ctx *enchanter.Context) ([]string, []series.Series, error) {
 
 	tokens := json.NewDecoder(reader)
+	tokens.UseNumber() // a float64 does not have every whole number above 2^53
 
 	token, err := tokens.Token()
 	if err != nil || token != json.Delim('{') {
@@ -152,7 +158,7 @@ func readJson(reader io.Reader, schema *meta.Schema, ctx *enchanter.Context) ([]
 // are returned.
 func readJsonColumn(tokens *json.Decoder, rows []string, ctx *enchanter.Context) (series.Series, []string, error) {
 	values := []any{}
-	type_ := meta.NullType // until there is a value
+	kind := "" // what the values are: bool, number or text. Nulls have no kind.
 
 	first := rows == nil
 	if first {
@@ -177,22 +183,22 @@ func readJsonColumn(tokens *json.Decoder, rows []string, ctx *enchanter.Context)
 			return nil, nil, fmt.Errorf("row %d: %w", row, err)
 		}
 
-		valueType := type_
+		valueKind := kind
 		switch value.(type) {
 		case nil:
 		case bool:
-			valueType = meta.BoolType
-		case float64:
-			valueType = meta.Float64Type
+			valueKind = "bool"
+		case json.Number:
+			valueKind = "number"
 		case string:
-			valueType = meta.StringType
+			valueKind = "text"
 		default:
 			return nil, nil, fmt.Errorf("row %d: lists and objects are not supported", row)
 		}
-		if type_ == meta.NullType {
-			type_ = valueType
-		} else if type_ != valueType {
-			return nil, nil, fmt.Errorf("row %d: expected a value of type %s, got %v", row, type_, value)
+		if kind == "" {
+			kind = valueKind
+		} else if kind != valueKind {
+			return nil, nil, fmt.Errorf("row %d: expected a %s, got %v", row, kind, value)
 		}
 		values = append(values, value)
 	}
@@ -203,19 +209,60 @@ func readJsonColumn(tokens *json.Decoder, rows []string, ctx *enchanter.Context)
 		return nil, nil, fmt.Errorf("the column has %d rows, the first one has %d", len(values), len(rows))
 	}
 
-	switch type_ {
-	case meta.BoolType:
+	switch kind {
+	case "bool":
 		data, nulls := splitNulls[bool](values)
 		return series.NewSeriesBool(data, nulls, false, ctx), rows, nil
-	case meta.Float64Type:
-		data, nulls := splitNulls[float64](values)
-		return series.NewSeriesFloat64(data, nulls, false, ctx), rows, nil
-	case meta.StringType:
+	case "number":
+		s, err := jsonNumbers(values, ctx)
+		return s, rows, err
+	case "text":
 		data, nulls := splitNulls[string](values)
 		return series.NewSeriesString(data, nulls, false, ctx), rows, nil
 	default:
 		return series.NewSeriesNA(len(values), ctx), rows, nil
 	}
+}
+
+// jsonNumbers returns a column of numbers with the type that JsonReader describes.
+func jsonNumbers(values []any, ctx *enchanter.Context) (series.Series, error) {
+	numbers, nulls := splitNulls[json.Number](values)
+
+	isFloat := func(n json.Number) bool {
+		return strings.ContainsAny(string(n), ".eE") || n == "-0" // only floats have a negative zero
+	}
+	if slices.ContainsFunc(numbers, isFloat) {
+		data, err := parseNumbers(numbers, nulls, json.Number.Float64)
+		if err != nil {
+			return nil, err
+		}
+		return series.NewSeriesFloat64(data, nulls, false, ctx), nil
+	}
+
+	if data, err := parseNumbers(numbers, nulls, json.Number.Int64); err == nil {
+		return series.NewSeriesInt64(data, nulls, false, ctx), nil
+	}
+
+	texts := make([]string, len(numbers))
+	for i, n := range numbers {
+		texts[i] = string(n)
+	}
+	return series.NewSeriesString(texts, nulls, false, ctx), nil
+}
+
+// parseNumbers parses the numbers that are not null.
+func parseNumbers[T any](numbers []json.Number, nulls []bool, parse func(json.Number) (T, error)) ([]T, error) {
+	data := make([]T, len(numbers))
+	for i, n := range numbers {
+		if nulls != nil && nulls[i] {
+			continue
+		}
+		var err error
+		if data[i], err = parse(n); err != nil {
+			return nil, fmt.Errorf("row %d: %w", i, err)
+		}
+	}
+	return data, nil
 }
 
 // splitNulls returns the values as elements of type T and a null mask, which is
@@ -240,7 +287,8 @@ func splitNulls[T any](values []any) (data []T, nulls []bool) {
 //	{"name": {"0": "a", "1": null}}
 //
 // Times are written in the RFC 3339 format and durations as in "1h30m0s". NaN is
-// written as null.
+// written as null. The float 1 is written as 1.0, so JsonReader does not read it as
+// a whole number.
 //
 // Data that the file cannot hold is an error: an infinity, text that is not valid
 // UTF-8, a year before 0 or after 9999, and two columns with the same name.
@@ -378,7 +426,11 @@ func (w *JsonWriter) writeJson(writer io.Writer, columns []func(i int) any) erro
 		if err := encoder.Encode(v); err != nil && encodeErr == nil {
 			encodeErr = err
 		}
-		return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+		b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+		if _, isFloat := v.(float64); isFloat && !bytes.ContainsAny(b, ".e") {
+			b = append(b, ".0"...)
+		}
+		return b
 	}
 
 	out.WriteString("{" + w.newLine)

@@ -106,6 +106,9 @@ The documentation of `io.CsvReader` has the rules. `SetSchema` sets the types
 instead. With `SetNullValues(true)`, empty cells and texts such as `NA` are nulls
 in columns of numbers, bools and times.
 
+In a JSON file, `1` is a whole number and `1.0` a float. A column of whole numbers
+is read as `Int64`.
+
 A writer returns an error for data that its format cannot hold, such as a
 duration in a Parquet file. A file that exists is not changed then.
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"math/rand"
 	"os"
@@ -247,8 +248,82 @@ func Test_IoJson_NullRoundTrip(t *testing.T) {
 	}
 
 	// Without nulls the column is not nullable.
-	if s := readJsonText(t, `{"a": {"0": 1, "1": 2}}`).Series[0]; s.IsNullable() || s.Type() != meta.Float64Type {
-		t.Errorf("expected a Float64 column that is not nullable, got %v, nullable %v", s.Type(), s.IsNullable())
+	if s := readJsonText(t, `{"a": {"0": 1, "1": 2}}`).Series[0]; s.IsNullable() || s.Type() != meta.Int64Type {
+		t.Errorf("expected an Int64 column that is not nullable, got %v, nullable %v", s.Type(), s.IsNullable())
+	}
+}
+
+// Whole numbers keep all their digits. The reader used to make floats of them, and
+// 1234567890123456789 became 1234567890123456768.
+func Test_IoJson_ReadNumbers(t *testing.T) {
+	const big = "18446744073709551615" // the largest uint64
+	for _, c := range []struct {
+		numbers string
+		want    []any
+	}{
+		{"1, -2, 0", []any{int64(1), int64(-2), int64(0)}},
+		{"1234567890123456789, null", []any{int64(1234567890123456789), nil}},
+		{"null, 9223372036854775807, -9223372036854775808", []any{nil, int64(math.MaxInt64), int64(math.MinInt64)}},
+
+		// A decimal point or an exponent makes it a column of floats.
+		{"1, 2.5, null", []any{1.0, 2.5, nil}},
+		{"2.5, 1", []any{2.5, 1.0}},
+		{"1, 2.0", []any{1.0, 2.0}},
+		{"1, 2e0", []any{1.0, 2.0}},
+		{"1E2, 1", []any{100.0, 1.0}},
+		{"0.5, " + big, []any{0.5, 18446744073709551615.0}},
+
+		// Only floats have a negative zero.
+		{"1, -0", []any{1.0, math.Copysign(0, -1)}},
+		{"-0.0, 0", []any{math.Copysign(0, -1), 0.0}},
+
+		// Whole numbers that do not fit in an int64 are text, as in CSV files.
+		{"1, " + big + ", null, -2", []any{"1", big, nil, "-2"}},
+		{"-9223372036854775809", []any{"-9223372036854775809"}},
+	} {
+		rows := []string{}
+		for i, number := range strings.Split(c.numbers, ", ") {
+			rows = append(rows, fmt.Sprintf(`"%d": %s`, i, number))
+		}
+		s := readJsonText(t, `{"a": {`+strings.Join(rows, ", ")+`}}`).Series[0]
+		for i, want := range c.want {
+			got := s.Get(i)
+			if s.IsNull(i) {
+				got = nil
+			}
+			f, isFloat := got.(float64)
+			w, _ := want.(float64)
+			if got != want || isFloat && math.Signbit(f) != math.Signbit(w) {
+				t.Errorf("%s, row %d: expected %T %v, got %T %v", c.numbers, i, want, want, got, got)
+			}
+		}
+	}
+}
+
+// A column of whole numbers and a column of floats come back with their types. So
+// the float 1 is written as 1.0.
+func Test_IoJson_NumbersKeepTheirType(t *testing.T) {
+	nulls := []bool{false, false, true}
+	for _, s := range []series.Series{
+		series.NewSeriesInt64([]int64{math.MaxInt64, math.MinInt64, 0}, nil, false, ctx),
+		series.NewSeriesInt64([]int64{1<<53 + 1, -7, 0}, nulls, false, ctx),
+		series.NewSeriesFloat64([]float64{1, -2, 0}, nil, false, ctx),
+		series.NewSeriesFloat64([]float64{1e20, -1e6, 0}, nulls, false, ctx),
+		series.NewSeriesFloat64([]float64{1e21, 1e300, 1e22}, nil, false, ctx),
+	} {
+		text := writeJsonText(t, jsonColumns(s))
+		back := readJsonText(t, text).Series[0]
+		if back.Type() != s.Type() || !reflect.DeepEqual(back.Data(), s.Data()) && !s.IsNullable() || !reflect.DeepEqual(back.DataAsString(), s.DataAsString()) {
+			t.Errorf("expected %v %v, got %v %v from\n%s", s.Type(), s.DataAsString(), back.Type(), back.DataAsString(), text)
+		}
+	}
+
+	text := writeJsonText(t, jsonColumns(
+		series.NewSeriesFloat64([]float64{1, math.Copysign(0, -1), 2.5, 1e21}, nil, false, ctx), series.NewSeriesInt([]int{1, 2, 3, 4}, nil, false, ctx)))
+	for _, want := range []string{`"0": 1.0,`, `"1": -0.0,`, `"2": 2.5,`, `"3": 1e+21` + "\n", `"0": 1,`, `"3": 4` + "\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("expected %q in\n%s", want, text)
+		}
 	}
 }
 
@@ -272,7 +347,12 @@ func Test_IoJson_ReadErrors(t *testing.T) {
 		text string
 		want []string
 	}{
-		"mixed types":   {`{"a": {"0": 1, "1": 2, "2": 3, "3": 4}, "b": {"0": null, "1": 1, "2": "x", "3": 3}}`, []string{"'b'", "row 2"}},
+		"mixed types":   {`{"a": {"0": 1, "1": 2, "2": 3, "3": 4}, "b": {"0": null, "1": 1, "2": "x", "3": 3}}`, []string{"'b'", "row 2", "number", "x"}},
+		"text, number":  {`{"a": {"0": "x", "1": 12.5}}`, []string{"'a'", "row 1", "text", "12.5"}},
+		"bool, number":  {`{"a": {"0": true, "1": 1}}`, []string{"'a'", "row 1", "bool", "1"}},
+		"big, text":     {`{"a": {"0": 18446744073709551615, "1": "1"}}`, []string{"'a'", "row 1", "number"}},
+		"not a float64": {`{"a": {"0": 1, "1": 1e999}}`, []string{"'a'", "row 1", "1e999"}},
+		"too long":      {`{"a": {"0": 0.5, "1": null, "2": 1` + strings.Repeat("0", 400) + `}}`, []string{"'a'", "row 2"}},
 		"list":          {`{"a": {"0": 1, "1": [1, 2]}}`, []string{"'a'", "row 1"}},
 		"object":        {`{"a": {"0": {"x": 1}}}`, []string{"'a'", "row 0"}},
 		"cut off":       {`{"a": {"0": 1`, []string{"'a'"}},
