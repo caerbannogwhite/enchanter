@@ -316,6 +316,7 @@ func orderOf(date string) dateOrder {
 // A column collects the cells of a column of the file.
 type column interface {
 	add(cell string) error
+	addNull()
 	series(ctx *enchanter.Context) (series.Series, error)
 }
 
@@ -325,7 +326,7 @@ type cells[T any, S series.Series] struct {
 	parse func(cell string) (T, error)
 	build func(data []T, nullMask []bool, makeCopy bool, ctx *enchanter.Context) S
 	data  []T
-	nulls []bool // nil when the column cannot have nulls
+	nulls []bool // nil when no cell can be a null and addNull was not called
 
 	isNull func(cell string) bool
 }
@@ -353,6 +354,15 @@ func (c *cells[T, S]) add(cell string) error {
 		c.nulls = append(c.nulls, err != nil)
 	}
 	return nil
+}
+
+// addNull adds a null, for files that have nulls besides the texts.
+func (c *cells[T, S]) addNull() {
+	if c.nulls == nil {
+		c.nulls = make([]bool, len(c.data))
+	}
+	v, _ := c.parse(enchanter.NA_TEXT) // the text that a String series has below a null
+	c.data, c.nulls = append(c.data, v), append(c.nulls, true)
 }
 
 func (c *cells[T, S]) series(ctx *enchanter.Context) (series.Series, error) {

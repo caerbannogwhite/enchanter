@@ -107,7 +107,8 @@ instead. With `SetNullValues(true)`, empty cells and texts such as `NA` are null
 in columns of numbers, bools and times.
 
 In a JSON file, `1` is a whole number and `1.0` a float. A column of whole numbers
-is read as `Int64`.
+is read as `Int64`. `SetSchema` sets the types here too. It is the way to read times
+and durations, which are text in the file.
 
 A writer returns an error for data that its format cannot hold, such as a
 duration in a Parquet file. A file that exists is not changed then.

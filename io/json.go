@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,11 +19,13 @@ import (
 )
 
 // JsonReader reads the format that JsonWriter writes: an object for each
-// column, with the row numbers as keys. Times and durations are read as text.
+// column, with the row numbers as keys.
 //
-// A column of whole numbers is read as Int64. It is Float64 as soon as a number has
-// a decimal point or an exponent, as in 1.0 and 1e3. When all numbers are whole and
-// one does not fit in an int64, the column is read as text, as in CSV files.
+// Without a schema, the values decide the type of a column. Whole numbers are read
+// as Int64. The column is Float64 as soon as a number has a decimal point or an
+// exponent, as in 1.0 and 1e3, or is -0. When all numbers are whole and one does not
+// fit in an int64, the column is read as text, as in CSV files. Times and durations
+// are read as text.
 //
 // The keys of the rows can be any text. The rows keep the order of the file. All
 // columns must have the same keys in the same order.
@@ -52,6 +55,12 @@ func (r *JsonReader) SetReader(reader io.Reader) *JsonReader {
 	return r
 }
 
+// SetSchema sets the type of every column, in the order of the file. A value is read
+// as the same text in a CSV file: both 5 and "5" are a number in a column of numbers
+// and the text 5 in a String column. A value that is not of the type is an error.
+//
+// 1.0 is also a whole number. Times can have the format that JsonWriter writes, as in
+// 2020-01-31T10:30:00Z. They are read in UTC.
 func (r *JsonReader) SetSchema(schema *meta.Schema) *JsonReader {
 	r.schema = schema
 	return r
@@ -111,6 +120,12 @@ func readJson(reader io.Reader, schema *meta.Schema, ctx *enchanter.Context) ([]
 	var _series []series.Series
 	var rows []string // the keys of the rows
 
+	var types []meta.BaseType
+	var tg typeGuesser
+	if schema != nil {
+		types, tg = schema.GetDataTypes(), newTypeGuesser(false)
+	}
+
 	// read by column
 	for {
 
@@ -125,6 +140,9 @@ func readJson(reader io.Reader, schema *meta.Schema, ctx *enchanter.Context) ([]
 			if t == json.Delim('}') {
 				if _, err := tokens.Token(); err != io.EOF {
 					return nil, nil, fmt.Errorf("readJson: invalid json, expected nothing after the '}' that ends the columns")
+				}
+				if schema != nil && len(types) != len(names) {
+					return nil, nil, fmt.Errorf("readJson: the schema has %d columns, the data has %d", len(types), len(names))
 				}
 				return names, _series, nil
 			} else {
@@ -144,8 +162,18 @@ func readJson(reader io.Reader, schema *meta.Schema, ctx *enchanter.Context) ([]
 			return nil, nil, fmt.Errorf("readJson: invalid json, column '%s': expected '{', got '%v'", names[len(names)-1], token)
 		}
 
+		var cells column // nil without a schema
+		if schema != nil {
+			if len(names) > len(types) {
+				return nil, nil, fmt.Errorf("readJson: the schema has %d columns, the data has more", len(types))
+			}
+			if cells = tg.newJsonColumn(types[len(names)-1], ctx); cells == nil {
+				return nil, nil, fmt.Errorf("readJson: column '%s': the schema has the type %v, which is not supported", names[len(names)-1], types[len(names)-1])
+			}
+		}
+
 		var s series.Series
-		s, rows, err = readJsonColumn(tokens, rows, ctx)
+		s, rows, err = readJsonColumn(tokens, rows, cells, ctx)
 		if err != nil {
 			return nil, nil, fmt.Errorf("readJson: column '%s': %w", names[len(names)-1], err)
 		}
@@ -155,8 +183,9 @@ func readJson(reader io.Reader, schema *meta.Schema, ctx *enchanter.Context) ([]
 
 // readJsonColumn reads the values of a column and the brace that ends it. rows has
 // the keys that the column must have. It is nil for the first column, whose keys
-// are returned.
-func readJsonColumn(tokens *json.Decoder, rows []string, ctx *enchanter.Context) (series.Series, []string, error) {
+// are returned. cells is an empty column of the type in the schema, or nil when the
+// values decide the type.
+func readJsonColumn(tokens *json.Decoder, rows []string, cells column, ctx *enchanter.Context) (series.Series, []string, error) {
 	values := []any{}
 	kind := "" // what the values are: bool, number or text. Nulls have no kind.
 
@@ -197,7 +226,10 @@ func readJsonColumn(tokens *json.Decoder, rows []string, ctx *enchanter.Context)
 		}
 		if kind == "" {
 			kind = valueKind
-		} else if kind != valueKind {
+		} else if kind != valueKind && cells == nil {
+			if text, ok := value.(string); ok {
+				value = strconv.Quote(text)
+			}
 			return nil, nil, fmt.Errorf("row %d: expected a %s, got %v", row, kind, value)
 		}
 		values = append(values, value)
@@ -207,6 +239,18 @@ func readJsonColumn(tokens *json.Decoder, rows []string, ctx *enchanter.Context)
 	}
 	if len(values) != len(rows) {
 		return nil, nil, fmt.Errorf("the column has %d rows, the first one has %d", len(values), len(rows))
+	}
+
+	if cells != nil {
+		for row, value := range values {
+			if value == nil {
+				cells.addNull()
+			} else if err := cells.add(jsonText(value)); err != nil {
+				return nil, nil, fmt.Errorf("row %d: %w", row, err)
+			}
+		}
+		s, err := cells.series(ctx)
+		return s, rows, err
 	}
 
 	switch kind {
@@ -221,6 +265,44 @@ func readJsonColumn(tokens *json.Decoder, rows []string, ctx *enchanter.Context)
 		return series.NewSeriesString(data, nulls, false, ctx), rows, nil
 	default:
 		return series.NewSeriesNA(len(values), ctx), rows, nil
+	}
+}
+
+// jsonText returns the text of a bool, a number or a text.
+func jsonText(value any) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case json.Number:
+		return string(v)
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+// newJsonColumn returns an empty column of the given type, or nil when the reader does
+// not support the type. It reads the texts that JsonReader.SetSchema describes.
+func (tg *typeGuesser) newJsonColumn(t meta.BaseType, ctx *enchanter.Context) column {
+	switch c := tg.newColumn(t, ctx).(type) {
+	case *cells[int, series.Ints]:
+		parse := c.parse
+		c.parse = func(text string) (int, error) { return parse(strings.TrimSuffix(text, ".0")) }
+		return c
+	case *cells[int64, series.Int64s]:
+		parse := c.parse
+		c.parse = func(text string) (int64, error) { return parse(strings.TrimSuffix(text, ".0")) }
+		return c
+	case *timeCells:
+		parse := c.parse
+		c.parse = func(text string) (time.Time, error) {
+			if t, err := time.Parse(time.RFC3339, text); err == nil {
+				return t.UTC(), nil
+			}
+			return parse(strings.Replace(text, "T", " ", 1)) // 2020-01-31T10:30:00 has no time zone
+		}
+		return c
+	default:
+		return c
 	}
 }
 

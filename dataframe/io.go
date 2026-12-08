@@ -193,7 +193,8 @@ func (w *CsvWriter) Write() error {
 ////////////////////////			JSON READER
 
 // JsonReader reads JSON data into a DataFrame. Create one with ReadJson,
-// configure it with the Set methods, then call Read.
+// configure it with the Set methods, then call Read. The format and the types are
+// described on io.JsonReader.
 type JsonReader struct {
 	reader *encio.JsonReader
 }
@@ -215,6 +216,8 @@ func (r *JsonReader) SetReader(reader io.Reader) *JsonReader {
 	return r
 }
 
+// SetSchema sets the type of every column, in the order of the file. Times and
+// durations are only read with a schema. The rules are described on io.JsonReader.
 func (r *JsonReader) SetSchema(schema *meta.Schema) *JsonReader {
 	r.reader = r.reader.SetSchema(schema)
 	return r

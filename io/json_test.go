@@ -327,6 +327,161 @@ func Test_IoJson_NumbersKeepTheirType(t *testing.T) {
 	}
 }
 
+// The schema decides the types. The reader used to ignore it.
+func Test_IoJson_ReadWithSchema(t *testing.T) {
+	const big = "18446744073709551616" // 2^64
+	day := time.Date(2020, 1, 31, 0, 0, 0, 0, time.UTC)
+	at := day.Add(10*time.Hour + 30*time.Minute)
+	for _, c := range []struct {
+		type_  meta.BaseType
+		values string
+		want   []any
+	}{
+		{meta.Float64Type, `1, null, 2.5, -3e2`, []any{1.0, nil, 2.5, -300.0}},
+		{meta.Float64Type, `10, 20`, []any{10.0, 20.0}},
+		{meta.Float64Type, `"1.5", "2"`, []any{1.5, 2.0}},
+		{meta.Int64Type, `null, 9223372036854775807`, []any{nil, int64(math.MaxInt64)}},
+		{meta.Int64Type, `"-9223372036854775808"`, []any{int64(math.MinInt64)}},
+		{meta.Int64Type, `1.0, null, -20.0`, []any{int64(1), nil, int64(-20)}}, // pandas writes 1.0 when a number is missing
+		{meta.IntType, `1, 2.0, "3"`, []any{1, 2, 3}},
+		{meta.BoolType, `true, null, false`, []any{true, nil, false}},
+		{meta.BoolType, `"true", "F"`, []any{true, false}},
+		{meta.StringType, `1.50, ` + big + `, 1.0, null, "x", true, "", "NA"`, []any{"1.50", big, "1.0", nil, "x", "true", "", "NA"}},
+		{meta.TimeType, `"2020-01-31T10:30:00Z", null, "2020-01-31T12:30:00+02:00"`, []any{at, nil, at}},
+		{meta.TimeType, `"2020-01-31T10:30:00.000", "2020-01-31 10:30", "2020-01-31"`, []any{at, at, day}},
+		{meta.TimeType, `"31/01/2020", "01/02/2020"`, []any{day, day.AddDate(0, 0, 1)}},
+		{meta.DurationType, `"1h30m0s", null, "-2ms"`, []any{90 * time.Minute, nil, -2 * time.Millisecond}},
+		{meta.Float64Type, `null, null`, []any{nil, nil}},
+		{meta.DurationType, ``, nil},
+	} {
+		// The column is between two others, so each one must get its own type.
+		column := jsonObject(c.values)
+		text := fmt.Sprintf(`{"first": %s, "a": %s, "last": %s}`, column, column, column)
+		iod := NewJsonReader(ctx).SetReader(strings.NewReader(text)).SetSchema(schemaOf(meta.StringType, c.type_, meta.StringType)).Read()
+		if iod.Error != nil {
+			t.Errorf("%v, %s: %v", c.type_, c.values, iod.Error)
+			continue
+		}
+		s := iod.Series[1]
+		if s.Type() != c.type_ || s.Len() != len(c.want) || iod.Series[0].Type() != meta.StringType || iod.Series[2].Type() != meta.StringType {
+			t.Errorf("%v, %s: expected %d rows, got %d of type %v", c.type_, c.values, len(c.want), s.Len(), s.Type())
+			continue
+		}
+		for i, want := range c.want {
+			got := s.Get(i)
+			if s.IsNull(i) {
+				got = nil
+			}
+			if got != want { // a time is equal when it also has the zone UTC
+				t.Errorf("%v, %s, row %d: expected %T %v, got %T %v", c.type_, c.values, i, want, want, got, got)
+			}
+		}
+		if nullable := strings.Contains(c.values, "null"); s.IsNullable() != nullable {
+			t.Errorf("%v, %s: expected nullable %v, got %v", c.type_, c.values, nullable, s.IsNullable())
+		}
+	}
+}
+
+// jsonObject returns a column of a JSON file with these values.
+func jsonObject(values string) string {
+	if values == "" {
+		return "{}"
+	}
+	rows := []string{}
+	for i, value := range strings.Split(values, ", ") {
+		rows = append(rows, fmt.Sprintf(`"%d": %s`, i, value))
+	}
+	return "{" + strings.Join(rows, ", ") + "}"
+}
+
+// A value that has no value of the type is an error, never a null or another value.
+func Test_IoJson_ReadWithSchemaErrors(t *testing.T) {
+	for name, c := range map[string]struct {
+		text  string
+		types []meta.BaseType
+		want  []string
+	}{
+		"decimals":         {`{"a": {"0": 1, "1": 1.5}}`, []meta.BaseType{meta.Int64Type}, []string{"'a'", "row 1", "1.5", "Int64"}},
+		"exponent":         {`{"a": {"0": 1e3}}`, []meta.BaseType{meta.IntType}, []string{"'a'", "row 0", "1e3", "Int"}},
+		"does not fit":     {`{"a": {"0": 9223372036854775808}}`, []meta.BaseType{meta.Int64Type}, []string{"'a'", "row 0", "9223372036854775808"}},
+		"too large":        {`{"a": {"0": null, "1": 1e999}}`, []meta.BaseType{meta.Float64Type}, []string{"'a'", "row 1", "1e999"}},
+		"text":             {`{"a": {"0": 1}, "b": {"0": "x"}}`, []meta.BaseType{meta.Int64Type, meta.Float64Type}, []string{"'b'", "row 0", `"x"`, "Float64"}},
+		"text of a null":   {`{"a": {"0": "NA"}}`, []meta.BaseType{meta.Float64Type}, []string{"'a'", "row 0", `"NA"`}},
+		"bool as a number": {`{"a": {"0": true}}`, []meta.BaseType{meta.Int64Type}, []string{"'a'", "row 0", "true"}},
+		"number as a time": {`{"a": {"0": 1580466600000}}`, []meta.BaseType{meta.TimeType}, []string{"'a'", "row 0", "1580466600000", "Time"}},
+		"two date orders":  {`{"a": {"0": "01/31/2020", "1": "31/01/2020", "2": "01/02/2020"}}`, []meta.BaseType{meta.TimeType}, []string{"'a'", "01/02/2020"}},
+		"list":             {`{"a": {"0": [1]}}`, []meta.BaseType{meta.StringType}, []string{"'a'", "row 0", "lists"}},
+		"rows":             {`{"a": {"0": 1, "1": 2}, "b": {"0": 1}}`, []meta.BaseType{meta.Int64Type, meta.Int64Type}, []string{"'b'", "1 rows"}},
+		"more columns":     {`{"a": {"0": 1}, "b": {"0": 1}, "c": {"0": 1}}`, []meta.BaseType{meta.Int64Type}, []string{"schema", "1", "more"}},
+		"fewer columns":    {`{"a": {"0": 1}}`, []meta.BaseType{meta.Int64Type, meta.Int64Type}, []string{"schema", "2", "1"}},
+		"no columns":       {`{}`, []meta.BaseType{meta.Int64Type}, []string{"schema", "1", "0"}},
+		"type":             {`{"a": {"0": 1}}`, []meta.BaseType{meta.NullType}, []string{"'a'", "not supported"}},
+	} {
+		iod := NewJsonReader(ctx).SetReader(strings.NewReader(c.text)).SetSchema(schemaOf(c.types...)).Read()
+		if iod.Error == nil {
+			t.Errorf("%s: expected an error, got %d columns", name, len(iod.Series))
+			continue
+		}
+		for _, want := range c.want {
+			if !strings.Contains(iod.Error.Error(), want) {
+				t.Errorf("%s: expected %s in the error, got: %v", name, want, iod.Error)
+			}
+		}
+	}
+}
+
+// With a schema, all types come back as they were written.
+func Test_IoJson_RoundTripWithSchema(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	const n = 300
+	nulls := make([]bool, n)
+	bools, ints, int64s, floats := make([]bool, n), make([]int, n), make([]int64, n), make([]float64, n)
+	texts, times, durations := make([]string, n), make([]time.Time, n), make([]time.Duration, n)
+	for i := range nulls {
+		nulls[i], bools[i], ints[i] = rng.Intn(5) == 0, rng.Intn(2) == 0, rng.Intn(1000)
+		int64s[i], floats[i] = int64(rng.Uint64()), float64(rng.Intn(100))/float64(1+rng.Intn(3))
+		texts[i] = []string{"", "a", "NA", "null", "1", "è\n\"", "Na"}[rng.Intn(7)]
+		zone := time.FixedZone("", 60*(rng.Intn(1440)-720))
+		times[i] = time.Unix(rng.Int63n(1<<33), rng.Int63n(1e9)).In(zone)
+		durations[i] = time.Duration(rng.Uint64())
+	}
+	for _, mask := range [][]bool{nil, nulls} {
+		columns := []series.Series{
+			series.NewSeriesBool(bools, mask, true, ctx), series.NewSeriesInt(ints, mask, true, ctx), series.NewSeriesInt64(int64s, mask, true, ctx),
+			series.NewSeriesFloat64(floats, mask, true, ctx), series.NewSeriesString(texts, mask, true, ctx),
+			series.NewSeriesTime(times, mask, true, ctx), series.NewSeriesDuration(durations, mask, true, ctx),
+		}
+		types := []meta.BaseType{}
+		for _, s := range columns {
+			types = append(types, s.Type())
+		}
+		text := writeJsonText(t, jsonColumns(columns...))
+		iod := NewJsonReader(ctx).SetReader(strings.NewReader(text)).SetSchema(schemaOf(types...)).Read()
+		if iod.Error != nil {
+			t.Fatal(iod.Error)
+		}
+		for j, s := range columns {
+			back := iod.Series[j]
+			if back.Type() != s.Type() || back.IsNullable() != s.IsNullable() {
+				t.Errorf("expected %v, nullable %v, got %v, nullable %v", s.Type(), s.IsNullable(), back.Type(), back.IsNullable())
+				continue
+			}
+			if s.Type() == meta.StringType && !reflect.DeepEqual(back.Data(), s.Data()) {
+				t.Errorf("expected the same data below the nulls, got %q", back.Data())
+			}
+			for i := 0; i < n; i++ {
+				want, got := s.Get(i), back.Get(i)
+				if instant, ok := want.(time.Time); ok {
+					want = instant.UTC()
+				}
+				if back.IsNull(i) != s.IsNull(i) || !s.IsNull(i) && got != want {
+					t.Errorf("%v, row %d: expected %v, null %v, got %v, null %v", s.Type(), i, want, s.IsNull(i), got, back.IsNull(i))
+				}
+			}
+		}
+	}
+}
+
 // Columns without rows are kept.
 func Test_IoJson_NoRows(t *testing.T) {
 	back := readJsonText(t, writeJsonText(t, jsonColumns(
@@ -347,7 +502,8 @@ func Test_IoJson_ReadErrors(t *testing.T) {
 		text string
 		want []string
 	}{
-		"mixed types":   {`{"a": {"0": 1, "1": 2, "2": 3, "3": 4}, "b": {"0": null, "1": 1, "2": "x", "3": 3}}`, []string{"'b'", "row 2", "number", "x"}},
+		"mixed types":   {`{"a": {"0": 1, "1": 2, "2": 3, "3": 4}, "b": {"0": null, "1": 1, "2": "x", "3": 3}}`, []string{"'b'", "row 2", "number", `"x"`}},
+		"empty text":    {`{"a": {"0": 1, "1": ""}}`, []string{"'a'", "row 1", "number", `""`}},
 		"text, number":  {`{"a": {"0": "x", "1": 12.5}}`, []string{"'a'", "row 1", "text", "12.5"}},
 		"bool, number":  {`{"a": {"0": true, "1": 1}}`, []string{"'a'", "row 1", "bool", "1"}},
 		"big, text":     {`{"a": {"0": 18446744073709551615, "1": "1"}}`, []string{"'a'", "row 1", "number"}},
